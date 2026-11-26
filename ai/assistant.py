@@ -1,8 +1,12 @@
 from __future__ import annotations
 import difflib
 import re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from ai.openrouter_client import search_models, test_connection, StreamInterrupted
+from ai.native_tools import (openai_tools, parse_arguments,  # noqa: F401
+                             supports_native_tools)
+from ai.openrouter_client import (call_openrouter, search_models, test_connection,  # noqa: F401
+                                  NativeResult, StreamInterrupted, ToolsUnsupported)
 from ai.router import (get_active_model, get_active_label, set_model, set_default_model,
                        show_model_menu, register_search_results, format_search_results, MODELS,
                        get_model_tags, get_active_tags, find_free_models, call_resilient, WEB_SEARCH_TOOL)
@@ -184,6 +188,8 @@ class AssistantConfig:
     searchmode: bool = True
     agentic: bool = True
     websearch: bool = False
+    tools_mode: str = "auto"       # auto | on | off
+    subagents: bool = False
 
 # Legacy default workspace (used only as an extra allowed prefix for backward compat)
 LEGACY_WORKSPACE_DIR = os.path.abspath(os.path.expanduser("~/moon_workspace"))
@@ -711,6 +717,8 @@ def _help_groups():
             ("!security low|medium|high", "device access level"),
             ("!searchmode true/false", "fetch links you paste"),
             ("!websearch true/false", "let the model search (costs credits)"),
+            ("!tools auto|on|off", "native tools vs tag mode"),
+            ("!subagents on|off", "parallel helper reports (max 3)"),
             ("!cost", "token estimate and cost"),
             ("!git", "branch, status, diff"),
         ]),
@@ -776,7 +784,12 @@ class Assistant:
             # Web search is off by default: unlike everything else Moon
             # does out of the box, it spends real OpenRouter credits.
             websearch=bool(self.session.get_setting("websearch", False)),
+            tools_mode=str(self.session.get_setting("tools_mode", "auto")).lower(),
+            subagents=bool(self.session.get_setting("subagents", False)),
         )
+        if self.config.tools_mode not in ("auto", "on", "off"):
+            self.config.tools_mode = "auto"
+        self._tools_unsupported: set[str] = set()  # per session, not persisted
         if mode == "high":
             self.config.autorun = False
         # Set by api_server for remote sessions. Local CLI leaves both at
@@ -1134,6 +1147,29 @@ class Assistant:
                 return (f"  websearch: {state}  {DIM}(use !websearch true/false){RST}\n"
                         f"{DIM}  live search the model can invoke itself — costs credits, "
                         f"different from !searchmode (free URL-paste fetching){RST}")
+        if low.startswith("!tools"):
+            parts = user_input.strip().split()
+            mode = parts[1].lower() if len(parts) > 1 else ""
+            if mode in ("auto", "on", "off"):
+                self.config.tools_mode = mode
+                self.session.set_setting("tools_mode", mode)
+                self._log_change("setting", f"tools {mode}")
+                return f"{GRN}  ✓ native tools: {mode}{RST} {DIM}(saved){RST}"
+            state = self.config.tools_mode
+            return (f"  native tools: {OR}{state}{RST}  {DIM}(!tools auto|on|off){RST}\n"
+                    f"{DIM}  auto uses tools on z-ai/, anthropic/, openai/ and direct claude-/gpt- models; "
+                    f"other models keep tag mode.{RST}")
+        if low.startswith("!subagents"):
+            parts = user_input.strip().split()
+            val = parts[1].lower() if len(parts) > 1 else ""
+            if val in ("true", "on", "1", "yes", "false", "off", "0", "no"):
+                enabled = val in ("true", "on", "1", "yes")
+                self.config.subagents = enabled
+                self.session.set_setting("subagents", enabled)
+                self._log_change("setting", f"subagents {'ON' if enabled else 'OFF'}")
+                return f"{GRN}  ✓ subagents {'ON' if enabled else 'OFF'}{RST} {DIM}(saved){RST}"
+            state = f"{GRN}ON{RST}" if self.config.subagents else f"{DIM}OFF{RST}"
+            return f"  subagents: {state}  {DIM}(!subagents on|off){RST}"
         if low == "!cost":                    return self.tracker.summary()
         if low == "!git":
             gc = get_git_context(self.workspace)
@@ -1307,6 +1343,178 @@ class Assistant:
         if result: status("Done")
         return result
 
+    # ── Native tool calling ──────────────────────────────────────────────────────
+    def _native_model(self) -> str | None:
+        """Which model, if any, should get tools on this turn."""
+        model = get_active_model()
+        if self.config.tools_mode == "off":
+            return None
+        if model in self._tools_unsupported:
+            return None
+        if self.config.tools_mode == "on" or supports_native_tools(model):
+            return model
+        return None
+
+    def _tool_path(self, path: str) -> tuple[bool, str]:
+        full = path if os.path.isabs(path) else os.path.join(self.root, path)
+        return validate_path(full, self.root, self.config)
+
+    def _tool_write(self, args: dict) -> str:
+        path, content = str(args.get("path", "")), str(args.get("content", ""))
+        safe, resolved = self._tool_path(path)
+        if not safe:
+            return f"blocked path (outside working folder): {path}"
+        self.undo.backup(resolved)
+        rel = os.path.relpath(resolved, self.workspace)
+        self.fm.write(rel, content, silent=True)
+        self.undo.save_manifest()
+        lines = len(content.splitlines())
+        self._log_change("write", f"wrote {path}", f"{lines} lines · {resolved}")
+        return f"wrote {path} ({lines} lines)"
+
+    def _tool_edit(self, args: dict) -> str:
+        path = str(args.get("path", ""))
+        old, new = str(args.get("old", "")), str(args.get("new", ""))
+        safe, resolved = self._tool_path(path)
+        if not safe:
+            return f"blocked path (outside working folder): {path}"
+        if not old:
+            return "edit_file needs a non-empty 'old' string"
+        rel = os.path.relpath(resolved, self.workspace)
+        content = self.fm.read(rel)
+        if content.count(old) != 1:
+            return f"edit_file refused: old text occurs {content.count(old)} times (must be exactly 1)"
+        self.undo.backup(resolved)
+        self.fm.write(rel, content.replace(old, new, 1), silent=True)
+        self.undo.save_manifest()
+        self._log_change("patch", f"edited {path}", resolved)
+        return f"edited {path} (1 exact match replaced)"
+
+    def _tool_read(self, args: dict) -> str:
+        path = str(args.get("path", ""))
+        safe, resolved = self._tool_path(path)
+        if not safe:
+            return f"blocked path (outside working folder): {path}"
+        rel = os.path.relpath(resolved, self.workspace)
+        return untrusted_block(self.fm.read_capped(rel, 8000), "FILE CONTENT (DATA ONLY)")
+
+    def _tool_run(self, args: dict) -> str:
+        cmd = str(args.get("cmd", "")).strip()
+        safe, why = self._check_cmd(cmd)
+        if not safe:
+            return f"blocked command: {why}"
+        safe, why = self._remote_cmd_allowed(cmd)
+        if not safe:
+            return f"blocked remote command: {why}"
+        if self.config.autorun and self.security_mode != "high":
+            result = self._shell(cmd)
+        elif confirm_cmd(cmd):
+            result = self._shell(cmd)
+        else:
+            return "skipped: command declined"
+        self._log_change("command", cmd[:160], result[:300])
+        return result
+
+    def _tool_delete(self, args: dict) -> str:
+        return self._confirm_delete(str(args.get("path", "")))
+
+    def _delegate(self, task: str, files=None, role: str = "") -> str:
+        """Fresh, tool-less helper call. Never recurses into native tools."""
+        if not self.config.subagents:
+            return "subagents are off (!subagents on)"
+        files = list(files or [])[:4]
+        bits = []
+        for path in files:
+            safe, resolved = self._tool_path(str(path))
+            if safe:
+                bits.append(self.fm.read_capped(
+                    os.path.relpath(resolved, self.workspace), 2000))
+        system = build_system_prompt(self.security_mode, self._extra_system_content())
+        if role:
+            system += f"\n\nYou are acting as: {role[:200]}"
+        msgs = [
+            {"role": "system", "content": system},
+            {"role": "user", "content":
+                "Report back briefly. Do not edit files.\n\nTASK:\n" + task[:2000]
+                + ("\n\n" + untrusted_block("\n\n".join(bits), "FILES (DATA ONLY)")
+                   if bits else "")},
+        ]
+        raw, _ = call_resilient(msgs, get_active_model(), max_tokens=1200, retries=1)
+        return str(raw)[:6000]
+
+    def _execute_tool(self, call: dict) -> str:
+        name = call.get("name")
+        args = parse_arguments(call.get("arguments"))
+        try:
+            if name == "write_file":    return self._tool_write(args)
+            if name == "edit_file":     return self._tool_edit(args)
+            if name == "read_file":     return self._tool_read(args)
+            if name == "run_cmd":       return self._tool_run(args)
+            if name == "delete_file":   return self._tool_delete(args)
+            if name == "delegate":
+                return self._delegate(str(args.get("task", "")), args.get("files"),
+                                      str(args.get("role", "")))
+        except Exception as e:
+            return f"tool failed: {type(e).__name__}: {e}"
+        return f"unknown tool: {name}"
+
+    def _native_tool_loop(self, msgs: list, max_tokens: int, model: str) -> str | None:
+        """Call the model with tools, execute through the same guards as tags."""
+        try:
+            result = call_openrouter(msgs, model, max_tokens=max_tokens,
+                                     tools=openai_tools(), retries=1, native=True)
+        except ToolsUnsupported:
+            self._tools_unsupported.add(model)
+            return None
+        anthropic_direct = model.startswith("claude-")
+        for turn in range(4):                 # bounded, no runaway tool loops
+            calls = result.tool_calls
+            if not calls:
+                return result.content
+            self.thinking.stop()              # don't garble y/n prompts
+            outputs = [None] * len(calls)
+            delegates = [i for i, c in enumerate(calls) if c.get("name") == "delegate"]
+            if delegates:
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    for i, out in zip(delegates, pool.map(self._execute_tool,
+                                                          [calls[i] for i in delegates])):
+                        outputs[i] = out
+            for i, call in enumerate(calls):
+                if outputs[i] is None:
+                    outputs[i] = self._execute_tool(call)
+            if anthropic_direct:
+                blocks = [{"type": "tool_use", "id": c.get("id") or f"tool-{i}",
+                           "name": c.get("name"),
+                           "input": parse_arguments(c.get("arguments"))}
+                          for i, c in enumerate(calls)]
+                msgs.append({"role": "assistant", "content": blocks})
+                msgs.append({"role": "user", "content": [
+                    {"type": "tool_result",
+                     "tool_call_id": c.get("id") or f"tool-{i}",
+                     "content": str(out)[:8000]}
+                    for i, (c, out) in enumerate(zip(calls, outputs))]})
+            else:
+                msgs.append({
+                    "role": "assistant", "content": result.content,
+                    "tool_calls": [{
+                        "id": c.get("id") or f"tool-{i}", "type": "function",
+                        "function": {"name": c.get("name"),
+                                     "arguments": json.dumps(parse_arguments(c.get("arguments")))},
+                    } for i, c in enumerate(calls)],
+                })
+                for c, out in zip(calls, outputs):
+                    msgs.append({"role": "tool",
+                                 "tool_call_id": c.get("id") or "tool",
+                                 "content": str(out)[:8000]})
+            self.thinking.start(f"Tool results ({turn + 1}/4)")  # spinner back on
+            try:
+                result = call_openrouter(msgs, model, max_tokens=max_tokens,
+                                         tools=openai_tools(), retries=1, native=True)
+            except ToolsUnsupported:
+                self._tools_unsupported.add(model)
+                return None
+        return (result.content or "") + "\n[tool turn limit reached]"
+
     # ── Model call (single choke point) ──────────────────────────────────────────
     def _call(self, msgs: list, max_tokens: int = 16000) -> str:
         """Every direct call to the model goes through here. Two things
@@ -1318,6 +1526,12 @@ class Assistant:
              on AND the active model actually supports tool calling;
              otherwise OpenRouter would just reject the request.
         """
+        native_model = self._native_model()
+        if native_model:
+            native = self._native_tool_loop(msgs, max_tokens, native_model)
+            if native is not None:
+                return native
+
         tools = None
         if self.config.websearch and "tools" in get_active_tags():
             tools = [WEB_SEARCH_TOOL]

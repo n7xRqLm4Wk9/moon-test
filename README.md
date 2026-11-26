@@ -240,6 +240,18 @@ keeps the spinner alive while tokens arrive; set `MOON_STREAM=0` to force a
 single non-streaming response. Pressing Ctrl+C mid-stream keeps the text
 that already arrived and applies no partial file edits.
 
+## Native tools and helpers
+
+Models whose ids start with `z-ai/`, `anthropic/` or `openai/` (plus direct
+`claude-*` / `gpt-*` ids) can use Moon's native tools instead of the usual
+`<write_file>` tags: `write_file`, `edit_file` (exact, unique match),
+`read_file`, `run_cmd`, `delete_file` and `delegate`. Every one goes through
+the same path validation, command guard, undo backups and confirmation
+prompts as tag mode. `!tools auto|on|off` controls this (persisted); if an
+API rejects `tools`, that model is marked unsupported for the session and
+Moon silently returns to tags. `!subagents on|off` allows up to three
+tool-less helper calls in parallel, each capped at 6,000 characters.
+
 ## API keys
 
 Moon reads keys from environment variables, falling back to

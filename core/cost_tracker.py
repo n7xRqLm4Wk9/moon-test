@@ -87,8 +87,25 @@ class CostTracker:
     def set_model(self, model_id: str):
         self._model = model_id
 
+    @staticmethod
+    def _flatten(content) -> str:
+        """Message content can be a string, None, or tool-use content blocks."""
+        if content is None:
+            return ""
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts = []
+            for block in content:
+                if isinstance(block, str):
+                    parts.append(block)
+                elif isinstance(block, dict):
+                    parts.append(str(block.get("text") or block.get("content") or ""))
+            return " ".join(parts)
+        return str(content)
+
     def track(self, messages: list, response: str):
-        input_text  = " ".join(m.get("content","") for m in messages)
+        input_text = " ".join(self._flatten(m.get("content")) for m in messages)
         input_tok   = estimate_tokens(input_text)
         output_tok  = estimate_tokens(response)
         total_tok   = input_tok + output_tok

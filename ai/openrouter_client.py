@@ -3,8 +3,21 @@ API Client — routes to OpenRouter, OpenAI, Anthropic, Gemini, or Custom endpoi
 """
 from __future__ import annotations  # PEP 604 annotations stay strings on 3.8
 import os, json, time, urllib.request, urllib.error, urllib.parse
+from dataclasses import dataclass
+
+from ai.native_tools import as_anthropic_tools
 
 CODING_SYSTEM_PROMPT = ""  # kept for imports
+
+
+@dataclass
+class NativeResult:
+    content: str
+    tool_calls: list
+
+
+class ToolsUnsupported(RuntimeError):
+    """The endpoint rejected `tools`; caller should fall back to tag mode."""
 
 
 class StreamInterrupted(RuntimeError):
@@ -274,6 +287,24 @@ def test_connection() -> tuple[bool, str]:
         return False, str(e)
 
 
+def _anthropic_messages(messages: list) -> list:
+    """Translate OpenAI tool-result messages into Anthropic content blocks."""
+    out = []
+    for msg in messages:
+        if msg.get("role") == "tool":
+            out.append({
+                "role": "user",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_call_id": msg.get("tool_call_id", ""),
+                    "content": str(msg.get("content", "")),
+                }],
+            })
+        else:
+            out.append(msg)
+    return out
+
+
 def _request_timeout() -> int:
     """Read at call time — config/api_key.env is loaded after imports."""
     raw = os.environ.get("MOON_TIMEOUT", "600")
@@ -313,7 +344,7 @@ def _read_sse(resp, on_chunk) -> str:
 def call_openrouter(messages: list, model: str,
                     max_tokens: int = 8192, temperature: float = 0.2,
                     retries: int = 3, tools: list | None = None,
-                    on_chunk=None) -> str:
+                    on_chunk=None, native: bool = False):
     provider = detect_provider(model)
     url = ENDPOINTS.get(provider, ENDPOINTS["openrouter"])
     key = KEYS.get(provider, KEYS["openrouter"])()
@@ -329,9 +360,10 @@ def call_openrouter(messages: list, model: str,
     # Strip provider prefix for actual model name
     actual_model = model.split("/", 1)[1] if "/" in model and provider == "custom" else model
 
+    wire_messages = _anthropic_messages(messages) if provider == "anthropic" else messages
     body = {
         "model":       actual_model,
-        "messages":    messages,
+        "messages":    wire_messages,
         "max_tokens":  max_tokens,
         "temperature": temperature,
     }
@@ -343,7 +375,7 @@ def call_openrouter(messages: list, model: str,
                         if isinstance(m, dict) and m.get("role") == "system"]
         if system_parts:
             body["system"] = "\n\n".join(str(p) for p in system_parts)
-            body["messages"] = [m for m in messages
+            body["messages"] = [m for m in wire_messages
                                 if not (isinstance(m, dict) and m.get("role") == "system")]
     # Always max reasoning for models that support it
     if model in REASONING_MODELS and provider == "openrouter":
@@ -351,8 +383,8 @@ def call_openrouter(messages: list, model: str,
     # Server tools (e.g. openrouter:web_search) — OpenRouter-only; other
     # providers' direct APIs use a different tool-calling schema, and
     # Moon doesn't currently need tools on those paths.
-    if tools and provider == "openrouter":
-        body["tools"] = tools
+    if tools and (provider == "openrouter" or native):
+        body["tools"] = as_anthropic_tools(tools) if provider == "anthropic" else tools
     # Streaming is opt-in per call (the REPL passes a callback). Anthropic's
     # direct API uses a different event format, so it stays non-streaming.
     stream = bool(on_chunk) and provider != "anthropic" and \
@@ -384,9 +416,26 @@ def call_openrouter(messages: list, model: str,
                 data = json.loads(resp.read().decode("utf-8"))
                 # Anthropic returns differently
                 if provider == "anthropic":
-                    return data["content"][0]["text"].strip()
+                    blocks = data.get("content") or []
+                    text = "".join(b.get("text", "") for b in blocks
+                                   if b.get("type") == "text")
+                    if native:
+                        calls = [{
+                            "id": b.get("id"),
+                            "name": b.get("name"),
+                            "arguments": b.get("input") or {},
+                        } for b in blocks if b.get("type") == "tool_use"]
+                        return NativeResult(text.strip(), calls)
+                    return text.strip()
                 msg     = data["choices"][0]["message"]
                 content = msg.get("content") or msg.get("reasoning") or ""
+                if native:
+                    calls = [{
+                        "id": tc.get("id"),
+                        "name": (tc.get("function") or {}).get("name"),
+                        "arguments": (tc.get("function") or {}).get("arguments") or "{}",
+                    } for tc in (msg.get("tool_calls") or [])]
+                    return NativeResult(content.strip(), calls)
                 return content.strip()
 
         except TimeoutError:
@@ -405,6 +454,8 @@ def call_openrouter(messages: list, model: str,
                 print(f"  [rate limit] waiting {wait}s...")
                 time.sleep(wait)
                 continue
+            if native and e.code == 400 and "tool" in resp_body.lower():
+                raise ToolsUnsupported(f"{provider} rejected tools: {resp_body[:200]}")
             if e.code in (401, 403):
                 raise PermissionError(f"Auth failed for '{provider}'.\n{resp_body}")
             if e.code == 404 or (e.code in (400, 502, 503) and model.endswith(":free")):
