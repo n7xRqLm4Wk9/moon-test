@@ -16,4 +16,5 @@ config/api_secret.txt
 moon-prj/
 worker/node_modules/
 worker/.wrangler/
+logs/
 

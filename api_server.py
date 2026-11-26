@@ -19,19 +19,35 @@ password, not a formality:
   - requests without a valid secret get a 401, period — no dev bypass
 """
 from __future__ import annotations
-import os, sys, json, re, secrets, hashlib, hmac, time
+import os, sys, json, re, secrets, hashlib, hmac, time, threading
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ai.assistant import Assistant, _cfg as _assistant_cfg
+from ai.assistant import Assistant
 from ai.router import get_active_label
 from main import resolve_workspace  # reuses the exact same sandbox logic as the CLI
 
 ANSI_RE = re.compile(r"\033\[[0-9;]*m")
+SESSION_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+MAX_MESSAGE_CHARS = 20_000
+MAX_SESSIONS = 64
+RATE_WINDOW_SECONDS = 60.0
+RATE_LIMIT_PER_WINDOW = 30
+STATE_LOCK = threading.RLock()
 
 # ── Secret handling ──────────────────────────────────────────────────────────
 SECRET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "api_secret.txt")
+
+def _harden_secret_file() -> None:
+    """Fix permissions on every load, not just first creation — an older
+    install may have left the file world-readable."""
+    try:
+        os.chmod(SECRET_FILE, 0o600)
+    except OSError:
+        pass
+
 
 def _load_or_create_secret() -> str:
     env_secret = os.environ.get("MOON_API_SECRET")
@@ -41,6 +57,7 @@ def _load_or_create_secret() -> str:
         with open(SECRET_FILE, "r") as f:
             existing = f.read().strip()
             if existing:
+                _harden_secret_file()
                 return existing
     except FileNotFoundError:
         pass
@@ -48,7 +65,7 @@ def _load_or_create_secret() -> str:
     os.makedirs(os.path.dirname(SECRET_FILE), exist_ok=True)
     with open(SECRET_FILE, "w") as f:
         f.write(new_secret)
-    os.chmod(SECRET_FILE, 0o600)
+    _harden_secret_file()
     return new_secret
 
 API_SECRET = _load_or_create_secret()
@@ -58,21 +75,52 @@ API_SECRET = _load_or_create_secret()
 # all share the same workspace and security mode. ────────────────────────────
 _assistants: dict[str, Assistant] = {}
 _last_seen: dict[str, float] = {}
+_request_times: dict[str, deque] = {}
 SESSION_IDLE_EVICT_SECONDS = 60 * 60 * 6  # drop idle sessions after 6h
+
 
 def _get_assistant(session_id: str, workspace: str, security_mode: str) -> Assistant:
     now = time.time()
-    # Lazily evict idle sessions so a server left running for days doesn't
-    # accumulate unbounded Assistant instances (each holds conversation
-    # history in memory).
-    for sid in [s for s, t in _last_seen.items() if now - t > SESSION_IDLE_EVICT_SECONDS]:
-        _assistants.pop(sid, None)
-        _last_seen.pop(sid, None)
+    # ThreadingHTTPServer: several chats can arrive at once, and the
+    # session maps are shared mutable state.
+    with STATE_LOCK:
+        # Lazily evict idle sessions so a server left running for days
+        # doesn't accumulate Assistant instances (each holds history).
+        for sid in [s for s, t in _last_seen.items() if now - t > SESSION_IDLE_EVICT_SECONDS]:
+            _assistants.pop(sid, None)
+            _last_seen.pop(sid, None)
 
-    _last_seen[session_id] = now
-    if session_id not in _assistants:
-        _assistants[session_id] = Assistant(workspace, security_mode=security_mode)
-    return _assistants[session_id]
+        if session_id not in _assistants and len(_assistants) >= MAX_SESSIONS:
+            oldest = min(_last_seen, key=_last_seen.get)
+            _assistants.pop(oldest, None)
+            _last_seen.pop(oldest, None)
+
+        _last_seen[session_id] = now
+        if session_id not in _assistants:
+            # force_autorun is per Assistant: there is no terminal here
+            # to answer y/n, and a module-global flag would be
+            # overwritten by every new session's persisted settings.
+            _assistants[session_id] = Assistant(
+                workspace, security_mode=security_mode, force_autorun=True
+            )
+        return _assistants[session_id]
+
+
+def _rate_allowed(session_id: str) -> bool:
+    """Small fixed-window limiter per session. A compromised bearer token
+    shouldn't be able to spin up unlimited model calls."""
+    now = time.time()
+    with STATE_LOCK:
+        times = _request_times.setdefault(session_id, deque())
+        while times and now - times[0] > RATE_WINDOW_SECONDS:
+            times.popleft()
+        if len(times) >= RATE_LIMIT_PER_WINDOW:
+            return False
+        times.append(now)
+        if len(_request_times) > MAX_SESSIONS * 2:
+            for sid in list(_request_times)[:len(_request_times) - MAX_SESSIONS]:
+                _request_times.pop(sid, None)
+        return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -126,16 +174,26 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "invalid JSON"})
             return
 
+        # session_id lets each Discord channel / Telegram chat / Acode tab
+        # keep independent conversation history and !scope, while sharing
+        # one workspace. Falls back to a single shared session if omitted
+        # (fine for solo Termux-only use). Keep it bounded: an arbitrary
+        # client-supplied key would otherwise create unbounded sessions.
+        session_id = str(data.get("session_id") or "default")
+        if not SESSION_ID_RE.fullmatch(session_id):
+            self._send_json(400, {"error": "invalid session_id"})
+            return
+        if not _rate_allowed(session_id):
+            self._send_json(429, {"error": "rate limit exceeded — slow down"})
+            return
+
         message = (data.get("message") or "").strip()
         if not message:
             self._send_json(400, {"error": "'message' is required"})
             return
-
-        # session_id lets each Discord channel / Telegram chat / Acode tab
-        # keep independent conversation history and !scope, while sharing
-        # one workspace. Falls back to a single shared session if omitted
-        # (fine for solo Termux-only use).
-        session_id = str(data.get("session_id") or "default")
+        if len(message) > MAX_MESSAGE_CHARS:
+            self._send_json(400, {"error": "message too long"})
+            return
 
         try:
             assistant = _get_assistant(session_id, WORKSPACE, SECURITY_MODE)
@@ -173,14 +231,10 @@ def main():
         )
         sys.exit(1)
 
-    # No human is available to answer a confirmation prompt over HTTP
-    # either way — force autorun on explicitly (rather than requests
-    # silently hanging or getting auto-skipped) so remote commands
-    # actually run. This is process-wide in Moon (ai.assistant._cfg is
-    # module-level state, shared by every session this process serves),
-    # which is expected here: every session on this server is remote by
-    # definition.
-    _assistant_cfg["autorun"] = True
+    # No human is available to answer a confirmation prompt over HTTP,
+    # so every assistant created by _get_assistant() gets its own
+    # force_autorun=True (see there) rather than requests silently
+    # hanging or being skipped.
 
     port = int(os.environ.get("MOON_API_PORT", "8765"))
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)

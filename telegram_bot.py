@@ -159,7 +159,9 @@ def main() -> None:
                 # Never act on this — logged so you can see if someone's
                 # poking at the bot, but no response is sent, no
                 # acknowledgment that it even exists.
-                print(f"[blocked] message from unauthorized chat_id {chat_id}: {text!r}")
+                # Don't log message bodies from strangers — the log is a
+                # side channel for content they weren't authorized to send.
+                print(f"[blocked] unauthorized chat_id {chat_id} ({len(text)} chars)")
                 continue
 
             if text.strip() == "/start":

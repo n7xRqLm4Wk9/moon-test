@@ -93,6 +93,7 @@ Just type what you want:
 | `!cost` | Token/cost summary for this session |
 | `!git` | Branch, status, diff, recent commits |
 | `!tree` | Project file tree |
+| `!folder [n\|name\|/]` | Focus on a subfolder; `/` = whole project (default) |
 | `!read <file>` | Read a file |
 | `!run <cmd>` | Run a shell command |
 | `!delete <file>` | Delete a file (with confirmation) |
@@ -100,9 +101,10 @@ Just type what you want:
 | `!test [target]` | Run all tests, or a specific test (pytest, npm, Gradle, Maven) |
 | `!analyse [path]` / `!lint [path]` | AI-driven bug analysis / linting |
 | `!log [file]` | Tail a log file |
-| `!search <term>` | Search the workspace for text |
+| `!search <term>` | Search the working folder for text |
 | `!sync [path]` | Replace `~/moon` code from another folder (e.g. `/sdcard/moon`). Keeps your API key, secret, session DB, `workspace/`, `moon-prj/` and `.git`; backs up to `~/moon.bak` first |
-| `!undo` | Revert the last AI-made changes |
+| `!undo` | Revert the last AI-made changes (backups are per project, kept 7 days) |
+| `!changes [n]` | Show the last `n` logged changes (default 10) |
 | `!instructions [edit\|clear]` | View/edit/remove `MOON.md` project instructions |
 | `!agentic true/false` | Toggle the multi-step fix-it-yourself loop |
 | `!autorun true/false` | Toggle whether AI shell commands run automatically |
@@ -113,6 +115,38 @@ Just type what you want:
 | `!clear` | Clear conversation history |
 
 `/`-prefixed aliases (`/model`, `/tree`, `/status`, etc.) work the same way.
+
+### Working folder (the only "scope" concept)
+
+Moon works in your whole project folder by default — there is nothing to
+choose at startup. If you want to narrow it for a while, run `!folder src`
+(or `!folder` and pick a number). Moon then reads and writes only inside
+`src/`; `!folder /` returns to the whole project.
+
+Every file command (`!read`, `!mkdir`, `!analyse`, `!lint`, `!log`,
+`!search`) resolves relative paths from the working folder and goes through
+the same validation as model-generated edits. In `medium`/`high` it cannot
+escape via `..` or symlinks. This is separate from the security mode: the
+security mode limits *where on the device* Moon may work; the working
+folder just narrows *which part of the project* it works in right now.
+
+### Change log
+
+Moon writes an entry for every file write, patch, delete, shell command,
+settings change, model switch and start/stop into `logs/` inside the Moon
+install folder. Each file is named:
+
+```
+log:[dd∕mm∕yy]:[HH:MM:SS Europe∕Paris]
+```
+
+Filesystems cannot store `/` in a filename, so both the date and the
+timezone use the look-alike `∕` character; they still read `dd/mm/yy` and
+`Europe/Paris`.
+
+Several changes in the same second share one file, each as a separate
+entry. `!changes` prints the newest ones; `!changes 25` prints more. Set
+`MOON_CHANGE_LOG=0` to turn logging off.
 
 ## Remote access (Discord / Telegram / Acode)
 

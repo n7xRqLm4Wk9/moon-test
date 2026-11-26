@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from __future__ import annotations  # keep PEP 604/585 annotations 3.8-safe
 import sys, os, argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -7,13 +8,12 @@ from ai.assistant import Assistant
 from ai.router import get_active_label
 from ai.openrouter_client import test_connection, _load_env_file
 from core.session_store import SessionStore
+from core.change_logger import ChangeLogger
 from core.theme import ACCENT as CY, DIM, TEXT as WB, ACCENT as OR, OK as GRN, ERR as RED, WARN as YL, RST
 
 BANNER = f"""\
-{CY}  ┌──────────────────────────┐
-  │{RST} Moon  ·  AI Terminal IDE {CY}│
-  │{RST} powered by OpenRouter    {CY}│
-  └──────────────────────────┘{RST}"""
+{CY}  Moon{RST} {DIM}· AI Terminal IDE{RST}
+{DIM}  Say what you want changed. Type !help for commands.{RST}"""
 
 # ── Required Python packages (all stdlib in Moon's case) ────────────────────────
 REQUIRED_PACKAGES = []  # Moon uses only stdlib — no pip packages required
@@ -61,8 +61,8 @@ def parse_args():
 
 def get_prompt(assistant):
     model = get_active_label().split("(")[0].strip()
-    scope = assistant.scope or "/"
-    return f"{DIM}[{model}]{RST} {OR}{scope}{RST} {WB}>{RST} "
+    label = assistant.scope or os.path.basename(assistant.workspace) or "project"
+    return f"{DIM}[{model}]{RST} {OR}{label}{RST} {WB}>{RST} "
 
 
 def resolve_workspace(explicit: str | None) -> tuple[str, str]:
@@ -75,23 +75,29 @@ def resolve_workspace(explicit: str | None) -> tuple[str, str]:
     return WORKSPACE_DIR, mode
 
 
-def pick_scope(assistant) -> None:
-    """IDE-style prompt at launch: pick the file/folder Moon is allowed
-    to work in for this session."""
-    print(assistant._file_cmd(""))
-    print()
-    try:
-        choice = input(f"{DIM}  scope ›{RST} ").strip()
-    except (KeyboardInterrupt, EOFError):
-        print(f"\n{DIM}  goodbye.{RST}")
-        sys.exit(0)
-    if not choice:
-        return
-    msg = assistant._file_cmd(choice)
-    print(msg, "\n")
+def show_working_folder(assistant) -> None:
+    """Show the single folder Moon works in. No launch-time picker: the
+    project folder is the default, and `!folder` is opt-in."""
+    here = os.path.relpath(assistant.root, assistant.workspace)
+    label = "the whole project" if here == "." else here
+    print(f"{DIM}  working folder: {WB}{label}{RST}  "
+          f"{DIM}(change with !folder, reset with !folder /){RST}")
 
 
 # ── moon setup ──────────────────────────────────────────────────────────────────
+def mark_setup_complete(store=None) -> None:
+    """Record that onboarding finished successfully.
+
+    Without this flag, a device whose only state is an API key looks
+    "first launch" forever: run_setup() never touched SessionStore, so
+    every `moon` re-ran the wizard and its connection test.
+    """
+    try:
+        (store or SessionStore()).set_setting("setup_complete", True)
+    except Exception:
+        pass
+
+
 def run_setup():
     """Interactive setup: ask for OpenRouter API key, write it to
     config/api_key.env, test the connection with a real API call."""
@@ -114,6 +120,7 @@ def run_setup():
         ok, msg = test_connection()
         if ok:
             print(f"{GRN}  ✓ {msg}{RST}")
+            mark_setup_complete()
             print(f"\n{GRN}  ✓ Setup complete!{RST} {DIM}Type 'moon' to start.{RST}\n")
             return
         else:
@@ -147,6 +154,7 @@ def run_setup():
     ok, msg = test_connection()
     if ok:
         print(f"{GRN}  ✓ {msg}{RST}")
+        mark_setup_complete()
         print(f"\n{GRN}  ✓ Setup complete!{RST} {DIM}Type 'moon' to start.{RST}\n")
     else:
         print(f"{RED}  ✗ Connection failed: {msg}{RST}")
@@ -238,12 +246,17 @@ def run_doctor():
 
 
 # ── First-launch detection ──────────────────────────────────────────────────────
-def is_first_launch() -> bool:
-    """Detect if this is the first time Moon is launched on this device
-    by checking if SessionStore has any prior state."""
+def is_first_launch(session=None) -> bool:
+    """Detect if this is the first time Moon is launched on this device.
+
+    `setup_complete` is the authoritative flag; the other two checks are
+    kept so installs upgraded from older Moon versions (which never wrote
+    the flag) don't re-run onboarding if they already have local state.
+    """
     try:
-        session = SessionStore()
-        # If there's no prior state at all, it's first launch
+        session = session or SessionStore()
+        if session.get_setting("setup_complete") is True:
+            return False
         last = session.last_project()
         has_settings = session.get_setting("security_mode") is not None
         return last is None and not has_settings
@@ -272,6 +285,11 @@ def main():
     os.makedirs(workspace, exist_ok=True)
 
     assistant = Assistant(workspace, security_mode=mode)
+    assistant.change_logger.log(
+        "session", "Moon started",
+        f"security={mode} · workspace={workspace}",
+        workspace=workspace,
+    )
 
     print()
     print(BANNER)
@@ -284,19 +302,23 @@ def main():
     print(f"{DIM}  security  : {OR}{mode}{RST}")
     if assistant.load_custom_instructions().strip():
         print(f"{DIM}  MOON.md   : {GRN}✓ loaded{RST}")
-    print(f"{DIM}  !help · !model · !security · !file · exit{RST}\n")
+    print(f"{DIM}  changes   : {WB}{ChangeLogger.LOG_DIR}{RST}")
+    print(f"{DIM}  !changes shows recent activity · !help lists everything{RST}\n")
 
-    pick_scope(assistant)
+    show_working_folder(assistant)
+    print(f"{DIM}  try: {WB}add a function to utils.py that validates email addresses{RST}\n")
 
     while True:
         try:
             user_input = input(get_prompt(assistant)).strip()
         except (KeyboardInterrupt, EOFError):
+            assistant._log_change("session", "Moon stopped")
             print(f"\n{DIM}  goodbye.{RST}")
             sys.exit(0)
 
         if not user_input: continue
         if user_input.lower() in ("exit","quit","!exit","!quit"):
+            assistant._log_change("session", "Moon stopped")
             print(f"{DIM}  goodbye.{RST}")
             sys.exit(0)
 

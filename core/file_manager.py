@@ -17,9 +17,48 @@ names/signatures/return shapes — so this is a drop-in replacement.
 """
 from __future__ import annotations
 import os
+import re
 
 from core.storage_backend import StorageBackend, StorageError
 from core.local_backend import LocalFileBackend
+
+_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _parse_unified_diff(diff_text: str) -> list[tuple[int, list[tuple[str, str]]]]:
+    """Return [(old_start_line, [(prefix, body), ...]), ...] from a diff.
+
+    Raises ValueError for malformed diffs so callers never silently write
+    an unpatched (or half-patched) file.
+    """
+    hunks: list[tuple[int, list[tuple[str, str]]]] = []
+    start: int | None = None
+    ops: list[tuple[str, str]] = []
+    for raw in diff_text.splitlines():
+        if raw.startswith("@@"):
+            m = _HUNK_RE.match(raw)
+            if not m:
+                raise ValueError("malformed hunk header")
+            if start is not None:
+                hunks.append((start, ops))
+            start, ops = int(m.group(1)), []
+            continue
+        if start is None:
+            continue
+        if raw.startswith("\\") or raw.startswith(("--- ", "+++ ")):
+            continue  # "\ No newline..." marker and file headers
+        if not raw:
+            prefix, body = " ", ""  # blank context line
+        else:
+            prefix, body = raw[0], raw[1:]
+        if prefix not in (" ", "+", "-"):
+            raise ValueError(f"unexpected diff line: {raw[:40]!r}")
+        ops.append((prefix, body))
+    if start is not None:
+        hunks.append((start, ops))
+    if not hunks:
+        raise ValueError("no unified-diff hunks found")
+    return hunks
 
 
 class FileManager:
@@ -88,36 +127,36 @@ class FileManager:
         return (content[:max_chars] + "\n... [truncated]") if len(content) > max_chars else content
 
     def apply_diff(self, path: str, diff_text: str) -> str:
+        """Apply a unified diff using hunk line numbers and context.
+
+        The previous implementation stripped all hunk headers and replaced
+        the first matching `-` line anywhere in the file — with duplicate
+        lines (very common in real code) it patched the wrong occurrence.
+        Here each hunk is anchored at its @@ old-file line and verified
+        against the surrounding context before anything is written.
+        """
         try:
             original = self.backend.read(path)
         except StorageError as e:
             return f"[error] not found: {path}" if "not found" in str(e) else f"[error] {e}"
 
         try:
-            lines = original.splitlines(keepends=True)
-
-            removed, added = [], []
-            for line in diff_text.splitlines():
-                if line.startswith(("--- ", "@@ ")):
-                    continue
-                if line.startswith("-") and not line.startswith("---"):
-                    removed.append(line[1:].rstrip("\n"))
-                elif line.startswith("+") and not line.startswith("+++"):
-                    added.append(line[1:].rstrip("\n"))
-
-            result, add_idx = [], 0
-            for line in lines:
-                stripped = line.rstrip("\n")
-                if removed and stripped == removed[0]:
-                    if add_idx < len(added):
-                        result.append(added[add_idx] + "\n")
-                        add_idx += 1
-                    removed.pop(0)
-                else:
-                    result.append(line)
-            result.extend(a + "\n" for a in added[add_idx:])
+            hunks = _parse_unified_diff(diff_text)
+            result = original.splitlines(keepends=True)
+            offset = 0  # accumulated line delta from earlier hunks
+            for old_start, ops in hunks:
+                old_lines = [body for prefix, body in ops if prefix in (" ", "-")]
+                new_lines = [body for prefix, body in ops if prefix in (" ", "+")]
+                start = max(0, old_start - 1 + offset)
+                if start + len(old_lines) > len(result):
+                    raise ValueError(f"hunk at line {old_start} is outside the file")
+                actual = [result[start + i].rstrip("\r\n") for i in range(len(old_lines))]
+                if actual != old_lines:
+                    raise ValueError(f"hunk at line {old_start} does not match {path}")
+                result[start:start + len(old_lines)] = [line + "\n" for line in new_lines]
+                offset += len(new_lines) - len(old_lines)
 
             self.backend.write(path, "".join(result))
             return f"patch applied: {path}"
-        except StorageError as e:
+        except (ValueError, StorageError) as e:
             return f"[error] diff failed: {e}"

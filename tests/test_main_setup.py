@@ -1,0 +1,57 @@
+"""Regression tests for first-launch detection and setup completion."""
+import contextlib
+import io
+import os
+import sys
+import unittest
+from unittest.mock import mock_open, patch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import main  # noqa: E402
+
+
+class FakeStore:
+    def __init__(self):
+        self.settings = {}
+
+    def get_setting(self, key, default=None):
+        return self.settings.get(key, default)
+
+    def set_setting(self, key, value):
+        self.settings[key] = value
+        return True
+
+    def last_project(self):
+        return None
+
+
+class TestSetupCompletion(unittest.TestCase):
+    def test_wizard_runs_only_until_setup_is_marked_complete(self):
+        store = FakeStore()
+        with patch.object(main, "SessionStore", lambda: store):
+            self.assertTrue(main.is_first_launch())
+            main.mark_setup_complete(store)
+            self.assertFalse(main.is_first_launch())
+
+    def test_successful_setup_persists_the_flag(self):
+        store = FakeStore()
+        with contextlib.redirect_stdout(io.StringIO()), \
+             patch.object(main, "SessionStore", lambda: store), \
+             patch.object(main, "_load_env_file"), \
+             patch.object(main, "test_connection", return_value=(True, "connected")), \
+             patch.object(main.os, "makedirs"), \
+             patch("builtins.open", mock_open()), \
+             patch("builtins.input", return_value="sk-test"), \
+             patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
+            main.run_setup()
+        self.assertIs(store.get_setting("setup_complete"), True)
+
+    def test_older_installs_with_local_state_skip_setup(self):
+        store = FakeStore()
+        store.set_setting("security_mode", "low")
+        with patch.object(main, "SessionStore", lambda: store):
+            self.assertFalse(main.is_first_launch())
+
+
+if __name__ == "__main__":
+    unittest.main()

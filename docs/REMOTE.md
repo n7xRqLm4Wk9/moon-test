@@ -93,6 +93,11 @@ Content-Type: application/json
 → {"response": "...", "session_id": "..."}
 ```
 
+`session_id` may contain letters, digits, `.`, `_`, `:` and `-` (max 128
+chars); messages are capped at 20,000 chars. The server allows up to 30
+requests per minute per session and keeps at most 64 active sessions,
+evicting the least-recently-used beyond that.
+
 - **Telegram** — `telegram_bot.py` is built and ready. Stdlib only (long-
   polls Telegram's Bot API, no webhook or public URL needed for the bot
   itself — it talks to `api_server.py` over `localhost`). Needs

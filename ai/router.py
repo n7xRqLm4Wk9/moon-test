@@ -1,3 +1,4 @@
+from __future__ import annotations  # PEP 604 annotations stay strings on 3.8
 from typing import Optional
 import os
 from core.theme import ACCENT as CY, DIM, TEXT as WB, RST

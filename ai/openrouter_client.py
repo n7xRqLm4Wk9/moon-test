@@ -1,6 +1,7 @@
 """
 API Client — routes to OpenRouter, OpenAI, Anthropic, Gemini, or Custom endpoint.
 """
+from __future__ import annotations  # PEP 604 annotations stay strings on 3.8
 import os, json, time, urllib.request, urllib.error, urllib.parse
 
 CODING_SYSTEM_PROMPT = ""  # kept for imports
