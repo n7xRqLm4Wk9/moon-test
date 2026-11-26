@@ -1,0 +1,348 @@
+"""
+API Client — routes to OpenRouter, OpenAI, Anthropic, Gemini, or Custom endpoint.
+"""
+import os, json, time, urllib.request, urllib.error, urllib.parse
+
+CODING_SYSTEM_PROMPT = ""  # kept for imports
+
+
+class ModelUnavailableError(RuntimeError):
+    """Raised when OpenRouter reports a model as gone/unroutable (HTTP 404,
+    or 400/502/503 for a ':free'-suffixed model specifically). OpenRouter's
+    free-tier lineup drifts week to week as providers rotate capacity on
+    and off — a model that worked last week can start 404ing with no
+    warning. Callers (see ai.router.call_resilient) catch this specifically
+    to fall back to a different free model rather than surfacing a raw
+    HTTP error and giving up.
+
+    The narrower condition for 400/502/503 (only on :free models) is
+    deliberate: those codes can also mean a genuinely malformed request,
+    which we don't want to silently paper over for paid/direct-API calls."""
+    pass
+
+# ── Endpoints ───────────────────────────────────────────────────────────────────
+ENDPOINTS = {
+    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+    "openai":     "https://api.openai.com/v1/chat/completions",
+    "anthropic":  "https://api.anthropic.com/v1/messages",
+    "gemini":     "https://generativelanguage.googleapis.com/v1beta/chat/completions",
+    "custom":     os.environ.get("API_CUSTOM", ""),
+}
+
+KEYS = {
+    "openrouter": lambda: os.environ.get("OPENROUTER_API_KEY",""),
+    "openai":     lambda: os.environ.get("OPENAI_API_KEY",""),
+    "anthropic":  lambda: os.environ.get("ANTHROPIC_API_KEY",""),
+    "gemini":     lambda: os.environ.get("GEMINI_API_KEY",""),
+    "custom":     lambda: os.environ.get("API_CUSTOM_KEY",""),
+}
+
+def _load_env_file():
+    env_path = os.path.join(os.path.dirname(__file__), "..", "config", "api_key.env")
+    if not os.path.exists(env_path): return
+    with open(env_path) as f:
+        for line in f:
+            line = line.strip()
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+_load_env_file()
+
+# Models that support reasoning effort control via OpenRouter
+REASONING_MODELS = {
+    "z-ai/glm-4.5-air:free",
+    "openai/gpt-oss-120b:free",
+    "openai/gpt-oss-20b:free",
+    "openrouter/owl-alpha",
+    "deepseek/deepseek-r1:free",
+    "poolside/laguna-m.1:free",
+    "poolside/laguna-xs.2:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3-super-120b-a12b:free",
+    "nvidia/nemotron-nano-9b-v2:free",
+    "anthropic/claude-3-5-haiku",
+    "anthropic/claude-sonnet-4",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+}
+
+
+def detect_provider(model: str) -> str:
+    """Determine which API provider to use for a given model id."""
+    m = model.lower()
+    if m.startswith("custom/"):  return "custom"
+    # Direct API models (no slash prefix)
+    if m.startswith("gpt-"):     return "openai"
+    if m.startswith("claude-"):  return "anthropic"
+    if m.startswith("gemini-"):  return "gemini"
+    # Everything with a slash = OpenRouter
+    return "openrouter"
+
+
+def search_models(query: str = "", sort: str = "", free_only: bool = False,
+                  max_price: float | None = None, limit: int = 20) -> list[dict]:
+    """
+    Search OpenRouter's live model catalog (hundreds of models, far more
+    than Moon's curated MODELS list in ai/router.py). Hits the public
+    GET /api/v1/models endpoint, which supports free-text search (`q`)
+    and server-side filtering/sorting — see
+    https://openrouter.ai/docs/api/api-reference/models/get-models
+
+    Returns a list of dicts (already trimmed to what Moon's display/
+    selection code needs): [{"id", "name", "context_length",
+    "prompt_price", "completion_price", "free", "supports_tools",
+    "supports_reasoning", "provider"}], capped at `limit` entries.
+
+    Raises ConnectionError/RuntimeError on network or API failure —
+    callers (ai/assistant.py) are expected to catch these and show a
+    friendly error rather than crash the REPL.
+    """
+    params = {}
+    if query:
+        params["q"] = query
+    if sort:
+        params["sort"] = sort
+    if max_price is not None:
+        params["max_price"] = str(max_price)
+
+    url = "https://openrouter.ai/api/v1/models"
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+
+    headers = {}
+    key = KEYS["openrouter"]()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+
+    try:
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"OpenRouter model search failed: HTTP {e.code}") from e
+    except urllib.error.URLError as e:
+        raise ConnectionError(f"Network error searching models: {e.reason}") from e
+
+    results = []
+    for m in data.get("data", []):
+        pricing = m.get("pricing") or {}
+        try:
+            prompt_price = float(pricing.get("prompt", 0) or 0)
+        except (TypeError, ValueError):
+            prompt_price = 0.0
+        try:
+            completion_price = float(pricing.get("completion", 0) or 0)
+        except (TypeError, ValueError):
+            completion_price = 0.0
+        is_free = prompt_price == 0.0 and completion_price == 0.0
+
+        if free_only and not is_free:
+            continue
+
+        # Detect tool support from supported_parameters
+        supported_params = m.get("supported_parameters") or []
+        supports_tools = "tools" in supported_params
+
+        # Detect reasoning support
+        architecture = m.get("architecture") or {}
+        modality = architecture.get("input_modalities") or []
+        supports_reasoning = (
+            "reasoning" in (m.get("id", "").lower()) or
+            m.get("id", "") in REASONING_MODELS or
+            any("reason" in str(p).lower() for p in supported_params)
+        )
+
+        # Provider name from id prefix
+        model_id = m.get("id", "")
+        provider = model_id.split("/")[0] if "/" in model_id else "other"
+
+        results.append({
+            "id":                  model_id,
+            "name":                m.get("name", model_id),
+            "context_length":      m.get("context_length") or (m.get("top_provider") or {}).get("context_length"),
+            "prompt_price":        prompt_price,
+            "completion_price":    completion_price,
+            "free":                is_free,
+            "supports_tools":      supports_tools,
+            "supports_reasoning":  supports_reasoning,
+            "provider":            provider,
+        })
+        if len(results) >= limit:
+            break
+
+    return results
+
+
+def fetch_full_catalog() -> list[dict]:
+    """
+    Fetch the complete OpenRouter model catalog (all models, no filtering).
+    Used by the provider/model browser to build the provider list and
+    per-provider model lists. Returns the same dict shape as
+    search_models() but without any limit cap.
+
+    Raises ConnectionError/RuntimeError on failure.
+    """
+    url = "https://openrouter.ai/api/v1/models"
+    headers = {}
+    key = KEYS["openrouter"]()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+
+    try:
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"OpenRouter catalog fetch failed: HTTP {e.code}") from e
+    except urllib.error.URLError as e:
+        raise ConnectionError(f"Network error fetching catalog: {e.reason}") from e
+
+    results = []
+    for m in data.get("data", []):
+        pricing = m.get("pricing") or {}
+        try:
+            prompt_price = float(pricing.get("prompt", 0) or 0)
+        except (TypeError, ValueError):
+            prompt_price = 0.0
+        try:
+            completion_price = float(pricing.get("completion", 0) or 0)
+        except (TypeError, ValueError):
+            completion_price = 0.0
+        is_free = prompt_price == 0.0 and completion_price == 0.0
+
+        supported_params = m.get("supported_parameters") or []
+        supports_tools = "tools" in supported_params
+
+        model_id = m.get("id", "")
+        supports_reasoning = (
+            "reasoning" in model_id.lower() or
+            model_id in REASONING_MODELS or
+            any("reason" in str(p).lower() for p in supported_params)
+        )
+
+        provider = model_id.split("/")[0] if "/" in model_id else "other"
+
+        results.append({
+            "id":                  model_id,
+            "name":                m.get("name", model_id),
+            "context_length":      m.get("context_length") or (m.get("top_provider") or {}).get("context_length"),
+            "prompt_price":        prompt_price,
+            "completion_price":    completion_price,
+            "free":                is_free,
+            "supports_tools":      supports_tools,
+            "supports_reasoning":  supports_reasoning,
+            "provider":            provider,
+        })
+
+    return results
+
+
+def test_connection() -> tuple[bool, str]:
+    """
+    Test the OpenRouter API connection by hitting the /api/v1/models
+    endpoint. Returns (ok, message). Used by `moon setup` and
+    `moon doctor`.
+    """
+    key = KEYS["openrouter"]()
+    if not key:
+        return False, "OPENROUTER_API_KEY not set"
+    url = "https://openrouter.ai/api/v1/models"
+    headers = {"Authorization": f"Bearer {key}"}
+    try:
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        count = len(data.get("data", []))
+        return True, f"connected — {count} models available"
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, f"auth failed (HTTP {e.code}) — invalid API key"
+        return False, f"HTTP {e.code}"
+    except urllib.error.URLError as e:
+        return False, f"network error: {e.reason}"
+    except Exception as e:
+        return False, str(e)
+
+
+def call_openrouter(messages: list, model: str,
+                    max_tokens: int = 8192, temperature: float = 0.2,
+                    retries: int = 3, tools: list | None = None) -> str:
+    provider = detect_provider(model)
+    url = ENDPOINTS.get(provider, ENDPOINTS["openrouter"])
+    key = KEYS.get(provider, KEYS["openrouter"])()
+
+    if not url:
+        raise EnvironmentError(f"API_CUSTOM endpoint not set. Add to config/api_key.env")
+    if not key:
+        raise EnvironmentError(
+            f"API key missing for provider '{provider}'.\n"
+            f"Set the corresponding env var in config/api_key.env"
+        )
+
+    # Strip provider prefix for actual model name
+    actual_model = model.split("/", 1)[1] if "/" in model and provider == "custom" else model
+
+    body = {
+        "model":       actual_model,
+        "messages":    messages,
+        "max_tokens":  max_tokens,
+        "temperature": temperature,
+    }
+    # Always max reasoning for models that support it
+    if model in REASONING_MODELS and provider == "openrouter":
+        body["reasoning"] = {"effort": "high"}
+    # Server tools (e.g. openrouter:web_search) — OpenRouter-only; other
+    # providers' direct APIs use a different tool-calling schema, and
+    # Moon doesn't currently need tools on those paths.
+    if tools and provider == "openrouter":
+        body["tools"] = tools
+
+    payload = json.dumps(body).encode("utf-8")
+
+    headers = {
+        "Content-Type":  "application/json",
+        "Authorization": f"Bearer {key}",
+    }
+    if provider == "openrouter":
+        headers["HTTP-Referer"] = "https://github.com/moon-cli/moon"
+        headers["X-Title"]      = "Moon Terminal IDE"
+    if provider == "anthropic":
+        headers["x-api-key"]         = key
+        headers["anthropic-version"]  = "2023-06-01"
+        del headers["Authorization"]
+
+    for attempt in range(1, retries + 1):
+        try:
+            req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                # Anthropic returns differently
+                if provider == "anthropic":
+                    return data["content"][0]["text"].strip()
+                msg     = data["choices"][0]["message"]
+                content = msg.get("content") or msg.get("reasoning") or ""
+                return content.strip()
+
+        except urllib.error.HTTPError as e:
+            resp_body = e.read().decode("utf-8", errors="replace")
+            if e.code == 429:
+                wait = 2 ** attempt
+                print(f"  [rate limit] waiting {wait}s...")
+                time.sleep(wait)
+                continue
+            if e.code in (401, 403):
+                raise PermissionError(f"Auth failed for '{provider}'.\n{resp_body}")
+            if e.code == 404 or (e.code in (400, 502, 503) and model.endswith(":free")):
+                raise ModelUnavailableError(
+                    f"'{model}' unavailable (HTTP {e.code}): {resp_body[:200]}"
+                )
+            raise RuntimeError(f"HTTP {e.code}: {resp_body}")
+
+        except urllib.error.URLError as e:
+            if attempt < retries:
+                time.sleep(1.5)
+                continue
+            raise ConnectionError(f"Network error: {e.reason}")
+
+    raise RuntimeError("Max retries exceeded.")

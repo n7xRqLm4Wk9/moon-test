@@ -1,0 +1,20 @@
+name = "moon-watchdog"
+main = "src/index.js"
+compatibility_date = "2026-06-01"
+
+# Checks external reachability every 5 minutes. Free plan allows cron
+# triggers down to 1-minute cadence, but 5 minutes is plenty for "tell me
+# it's down" without burning through invocations for no real benefit.
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Created automatically on first `wrangler deploy` if it doesn't exist yet
+# (id gets filled in here after that — see docs/REMOTE.md for the exact
+# deploy steps). Do NOT hand-edit the id below until wrangler has run once.
+[[kv_namespaces]]
+binding = "MOON_WATCHDOG_KV"
+id = "REPLACE_AFTER_FIRST_DEPLOY"
+
+# Secrets (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, REGISTER_SECRET) are NOT
+# set here — see docs/REMOTE.md. Wrangler secrets are encrypted and never
+# touch this file or git, unlike vars.

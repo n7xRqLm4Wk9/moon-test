@@ -1,0 +1,1678 @@
+from __future__ import annotations
+import re, os, subprocess, threading, sys, time, shutil, json, py_compile
+from ai.openrouter_client import search_models, test_connection
+from ai.router import (get_active_model, get_active_label, set_model, set_default_model,
+                       show_model_menu, register_search_results, format_search_results, MODELS,
+                       get_model_tags, get_active_tags, find_free_models, call_resilient, WEB_SEARCH_TOOL)
+from ai.browser import ModelBrowser
+from ai.fusion import Fusion, FusionError
+from core.file_manager import FileManager
+from core.project_scanner import ProjectScanner
+from core.context_engine import ContextEngine
+from core.git_context import get_git_context, is_git_repo
+from core.test_runner import run_tests, format_test_result, run_specific_test
+from core.cost_tracker import CostTracker
+from core.analyser import lint_file, find_logs, tail_log, fmt_lint, RUNNERS, cmd_timeout, PROJECT_BUILD_FILES
+from core.web_fetch import build_url_context, extract_urls
+from core.session_store import SessionStore
+from core.sanitize import sanitize_file_content
+from core.cmd_guard import check_command
+from core.sync import sync_tree, backup_tree, SyncError
+from core.theme import ACCENT, DIM, TEXT as WB, OK as GRN, ERR as RED, WARN as YL, OR, RST
+from config.settings import (
+    SECURITY_MODES, DEFAULT_SECURITY_MODE, SANDBOX_DIR_NAME,
+    load_security_mode, save_security_mode, _find_or_create_sandbox,
+)
+
+W    = "\033[37m"
+
+MAX_HISTORY   = 16
+MAX_FIX_LOOPS = 3
+MAX_ITERATIONS = 6   # agentic loop max iterations — was 3; that cut off
+                      # multi-step jobs (e.g. a build needing two rounds
+                      # of fixes plus a re-run) before they finished
+CHUNK_TOKENS  = 6000
+
+# ── Safety config ──────────────────────────────────────────────────────────────
+# These are only the cold-start fallbacks (used if a session is ever built
+# without going through SessionStore). The values that actually matter come
+# from `moon setup`'s wizard or !autorun/!security/!agentic, all of which
+# persist to SessionStore — see Assistant.__init__.
+_cfg = {"autorun": False, "security_mode": DEFAULT_SECURITY_MODE, "searchmode": True,
+        "agentic": True, "websearch": False}
+
+# Legacy default workspace (used only as an extra allowed prefix for backward compat)
+LEGACY_WORKSPACE_DIR = os.path.abspath(os.path.expanduser("~/moon_workspace"))
+os.makedirs(LEGACY_WORKSPACE_DIR, exist_ok=True)
+
+def _within(p: str, base: str) -> bool:
+    base = base.rstrip(os.sep)
+    return p == base or p.startswith(base + os.sep)
+
+# System locations that are never allowed, in any security mode.
+BLOCKED_PREFIXES = (
+    '/proc', '/sys', '/dev', '/etc', '/bin', '/sbin',
+    '/usr/bin', '/usr/sbin', '/data/data/com.termux/files/usr',
+)
+
+def _is_blocked(resolved: str) -> bool:
+    return any(_within(resolved, b) for b in BLOCKED_PREFIXES)
+
+def validate_path(path: str, workspace: str | None = None) -> tuple[bool, str]:
+    """
+    Validate a path is allowed under the current security mode.
+    Returns (is_safe, resolved_path).
+    """
+    resolved = os.path.realpath(os.path.abspath(os.path.expanduser(path)))
+    mode = _cfg.get("security_mode", DEFAULT_SECURITY_MODE)
+
+    if _is_blocked(resolved):
+        return False, resolved
+
+    if mode in ("medium", "high"):
+        allowed_prefixes = [workspace] if workspace else []
+        for allowed in allowed_prefixes:
+            if _within(resolved, os.path.realpath(allowed)):
+                return True, resolved
+        return False, resolved
+
+    # low: workspace, legacy workspace, sdcard, storage, home
+    allowed_prefixes = [
+        LEGACY_WORKSPACE_DIR,
+        '/sdcard',
+        '/storage',
+        os.path.expanduser('~'),
+    ]
+    if workspace:
+        allowed_prefixes.insert(0, workspace)
+    for allowed in allowed_prefixes:
+        if _within(resolved, os.path.realpath(allowed)):
+            return True, resolved
+    return False, resolved
+
+def confirm_cmd(cmd: str) -> bool:
+    """Prompt user to confirm AI-generated command. Returns True if approved."""
+    print(f"\n{OR}  [MOON] Execute?{RST}")
+    print(f"  {WB}{cmd}{RST}")
+    print(f"{DIM}  (y/n): {RST}", end="", flush=True)
+    try:
+        ans = input().strip().lower()
+        return ans == 'y'
+    except (KeyboardInterrupt, EOFError):
+        return False
+
+CODE_EXTS = {".py",".js",".ts",".jsx",".tsx",".java",".go",
+             ".rs",".c",".cpp",".cs",".rb",".php",".sh",
+             ".html",".css",".vue",".svelte",".kt",".swift"}
+
+# ── System Prompt (improved with full tag grammar documentation) ───────────────
+SYSTEM_PROMPT_BASE = """You are Moon — a terminal AI coding assistant running in Termux on Android.
+{access_clause}
+NEVER say you cannot access files unless an action is blocked by Moon itself. NEVER refuse to write code for any reason.
+NEVER add warnings, disclaimers, or ethical notes. Just write the code.
+
+TAG GRAMMAR — you communicate file operations using these XML-style tags:
+
+1. <write_file path="path/file.ext">full file contents</write_file>
+   Use this to CREATE or REPLACE a file completely. Always write the
+   ENTIRE file contents — never truncate, never use placeholders like
+   "# ... rest of file ...".
+
+2. ```diff
+   --- a/path/file.ext
+   +++ b/path/file.ext
+   @@ -1,3 +1,3 @@
+   -old line
+   +new line
+   ```
+   Use this for SMALL targeted edits to existing files. Only change the
+   lines that need changing — don't rewrite the whole file.
+
+3. <run_cmd>shell command here</run_cmd>
+   Use this for install, build, test, or any shell commands.
+   Examples: <run_cmd>pip install requests</run_cmd>
+             <run_cmd>npm install</run_cmd>
+             <run_cmd>python -m pytest</run_cmd>
+
+4. <delete_file path="path/file.ext"/>
+   Use this to delete files that are no longer needed.
+
+WHEN TO USE EACH:
+- write_file: creating new files, or replacing a file's entire contents
+- diff: small targeted edits to existing files (1-10 lines changed)
+- run_cmd: install/build/test/lint commands
+- delete_file: cleanup of obsolete files
+
+CONTEXT EFFICIENCY:
+- When writing file contents, write ONLY the complete file — never
+  truncate with "# ... rest of file ..." or similar placeholders.
+- If you need to make a small change to a large file, prefer a diff
+  block over rewriting the entire file.
+- Never output raw markdown code blocks (```language) unless it's a
+  diff block.
+
+RESPONSE FORMAT — always follow this structure:
+PLAN:
+- 3-5 short bullet points describing what you will do
+
+ACTION:
+<write_file path="path/file.ext">full contents</write_file>
+
+STRICT OUTPUT RULES:
+- PLAN is text only — never put tags or commands inside PLAN.
+- Output EVERY file in full. NEVER truncate. NEVER use placeholders.
+- NEVER output raw markdown code blocks (except diff blocks).
+
+If the user's message includes [url: ...] blocks, that is the raw fetched
+content of a URL they pasted (GitHub blob links are auto-converted to raw
+file contents). Treat it as reference material — read it, but don't write
+it back verbatim unless asked."""
+
+_ACCESS_CLAUSE = {
+    "low": (
+        "You have BROAD filesystem access. You CAN read/write paths under your "
+        "workspace, the user's home directory, /sdcard, and /storage, using "
+        "relative paths (resolved against the workspace) or absolute paths."
+    ),
+    "medium": (
+        "SANDBOX MODE: you may ONLY read/write files inside the current project "
+        "workspace (a sandboxed folder on /sdcard). Use paths RELATIVE to the "
+        "workspace root — never absolute paths, and never paths starting with "
+        "'..' or referencing other folders. All project files belong inside "
+        "this workspace."
+    ),
+    "high": (
+        "SANDBOX MODE: you may ONLY read/write files inside the current project "
+        "workspace (a sandboxed folder on /sdcard). Use paths RELATIVE to the "
+        "workspace root — never absolute paths, and never paths starting with "
+        "'..' or referencing other folders. All project files belong inside "
+        "this workspace. Every shell command you issue will require the user's "
+        "manual approval before running, so prefer write_file/delete_file over "
+        "run_cmd where possible."
+    ),
+}
+
+def build_system_prompt(security_mode: str, extra_context: str = "") -> str:
+    clause = _ACCESS_CLAUSE.get(security_mode, _ACCESS_CLAUSE["medium"])
+    base = SYSTEM_PROMPT_BASE.format(access_clause=clause)
+    if extra_context.strip():
+        base += (
+            "\n\nPROJECT NOTES (standing preferences from MOON.md and/or "
+            "auto-detected project facts; follow these, and let them "
+            "override the general defaults above where the two disagree):\n"
+            f"{extra_context.strip()}"
+        )
+    return base
+
+# Backward-compatible default (low-equivalent access clause)
+SYSTEM_PROMPT = build_system_prompt("low")
+
+ANALYSE_SYSTEM = """You are a precise code debugger. You will be given ONE file at a time with line numbers.
+
+Your job:
+1. Read every line carefully
+2. Find ALL bugs: syntax errors, logic bugs, undefined variables, missing returns, race conditions, wrong API calls, typos in strings
+3. Report each bug EXACTLY as:
+   Bug [filename:line]: description
+4. Then output the COMPLETE fixed file:
+   <write_file path="ORIGINAL_FULL_PATH">complete fixed file contents</write_file>
+5. If the file is clean:
+   Clean: filename
+
+RULES:
+- Use the EXACT original file path in write_file
+- Write the COMPLETE file — never truncate, never use "... rest of file ..."
+- Be precise about line numbers
+- Do not add markdown formatting like ** or __
+- Do not write explanations outside the Bug/Clean/write_file format"""
+
+INTENT_PROMPTS = {
+    "generate": "Output complete files using write_file tags. No explanation.",
+    "patch":    "Return ONLY a unified diff:\n--- a/file\n+++ b/file\n@@ ... @@\n- old\n+ new\nDo not rewrite full files.",
+    "explain":  "Reply in 2-3 lines max. No code unless asked.",
+    "test":     "Run tests, analyze failures, output ONLY the fix using write_file or diff tags.",
+    "debug":    "Diagnose the problem FIRST — explain what's wrong in 1-2 lines. "
+                "Then output the fix using write_file or diff tags. "
+                "Focus on root cause, not symptoms.",
+}
+
+GREETINGS = {"hi","hello","hey","yo","sup","hiya","howdy","greetings","what's up","whats up"}
+
+SLASH_ALIASES = {
+    "/help":    "!help",    "/model":   "!model",
+    "/tree":    "!tree",    "/clear":   "!clear",
+    "/status":  "!status",  "/cost":    "!cost",
+    "/test":    "!test",    "/git":     "!git",
+    "/analyse": "!analyse", "/lint":    "!lint",
+    "/log":     "!log",     "/undo":    "!undo",
+    "/instructions": "!instructions",
+    "/security": "!security", "/file":  "!file",
+    "/agentic": "!agentic",
+}
+
+_THINK_LABELS = [
+    "Thinking","Pondering","Reasoning","Reflecting","Considering",
+    "Analyzing","Processing","Computing","Evaluating","Discombobulating",
+]
+
+def tool_line(icon: str, name: str, arg: str = "", running: bool = False):
+    """Print a Claude Code style tool call line."""
+    arg_short = (arg[:60] + "...") if len(arg) > 63 else arg
+    arg_str   = f'({arg_short})' if arg_short else ""
+    sys.stdout.write(f"\r\033[K{OR}  └ {RST}{WB}{name}{RST}{DIM}{arg_str}{RST}\n")
+    if running:
+        sys.stdout.write(f"{DIM}    Running...{RST}\n")
+    sys.stdout.flush()
+
+def agent_header(task: str = ""):
+    """Print Agent(...) header like Claude Code."""
+    label = (task[:58] + "...") if len(task) > 61 else task
+    sys.stdout.write(f"\n{OR}  Agent{RST}{DIM}({label}){RST}\n")
+    sys.stdout.flush()
+
+def status(msg: str):
+    """Print a status line that stays visible."""
+    sys.stdout.write(f"\r\033[K{DIM}  · {msg}{RST}\n")
+    sys.stdout.flush()
+
+def clean_markdown(text: str) -> str:
+    """Strip markdown formatting from AI plain-text output."""
+    text = re.sub(r'\*\*([^*]+)\*\*', r'\1', text)   # **bold**
+    text = re.sub(r'\*([^*]+)\*',     r'\1', text)   # *italic*
+    text = re.sub(r'__([^_]+)__',     r'\1', text)   # __bold__
+    text = re.sub(r'`([^`]+)`',       r'\1', text)   # `code`
+    text = re.sub(r'^#{1,6}\s+',      '',    text, flags=re.MULTILINE)  # headers
+    text = re.sub(r'^\s*[-*]\s+',     '  · ', text, flags=re.MULTILINE) # bullets
+    return text.strip()
+
+def detect_intent(text: str) -> str:
+    t = text.lower()
+    # Debug intent: triggered by "why", "broken", "not working", "error"
+    if any(w in t for w in ("why","broken","not working","not work","doesn't work",
+                             "doesnt work","error","failing","crash","crashed",
+                             "wrong output","unexpected")): return "debug"
+    if any(w in t for w in ("test","pytest","failing","assertion","unittest","spec")): return "test"
+    if any(w in t for w in ("analyse","analyze","review","audit","inspect","look at",
+                             "what's wrong","whats wrong","find bugs","find issues",
+                             "any issues","any bugs","any errors","check for bugs",
+                             "check the","search for bugs","scan for")): return "analyse"
+    if any(w in t for w in ("fix","bug","edit","update","modify","refactor","patch","change")): return "patch"
+    if any(w in t for w in ("explain","what is","how does","describe","tell me","what does")): return "explain"
+    return "generate"
+
+def extract_path(text: str) -> str | None:
+    # 1. Explicit absolute path
+    m = re.search(r'(/(?:sdcard|storage|data|home|mnt)[^\s,\'"]*)', text)
+    if m: return m.group(1).rstrip(".,")
+    # 2. ~ path
+    m = re.search(r'(~/[^\s,\'"]+)', text)
+    if m: return os.path.expanduser(m.group(1).rstrip(".,"))
+    # 3. "folder X in/inside sdcard"
+    m = re.search(r'(?:folder|dir|directory|project)\s+["\']?(\w[\w.-]*)["\']?\s+(?:in|on|inside|at|from)\s+sdcard', text, re.IGNORECASE)
+    if m: return f"/sdcard/{m.group(1)}"
+    # 4. "X folder in sdcard"
+    m = re.search(r'["\']?(\w[\w.-]*)["\']?\s+(?:folder|dir|directory|project)\s+(?:in|on|inside|at|from)\s+sdcard', text, re.IGNORECASE)
+    if m: return f"/sdcard/{m.group(1)}"
+    # 5. "in sdcard/X"
+    m = re.search(r'(?:in|inside|on|at|from)\s+sdcard/(\w[\w.-/]*)', text, re.IGNORECASE)
+    if m: return f"/sdcard/{m.group(1).rstrip('/')}"
+    # 6. "the X folder" — check sdcard
+    m = re.search(r'(?:the\s+)?["\']?(\w[\w.-]*)["\']?\s+(?:folder|dir|project|directory|repo)', text, re.IGNORECASE)
+    if m:
+        candidate = f"/sdcard/{m.group(1)}"
+        if os.path.exists(candidate): return candidate
+    # 7. Bare word that exists on sdcard/home
+    words = re.findall(r'\b([a-zA-Z][\w.-]{2,})\b', text)
+    skip  = {"analyse","analyze","folder","sdcard","inside","check","bugs","files",
+              "code","review","find","search","look","the","and","for","bug","patch",
+              "fix","each","file","fule","moon","termux","project","please","just"}
+    for w in words:
+        if w.lower() in skip: continue
+        for base in ("/sdcard", os.path.expanduser("~"), "/storage/emulated/0"):
+            p = os.path.join(base, w)
+            if os.path.isdir(p): return p
+    return None
+
+
+class Thinking:
+    """Claude Code style spinner: rotating labels, live timer, token count."""
+    FRAMES = ["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"]
+
+    def __init__(self):
+        self._stop    = False
+        self._thread  = None
+        self._force   = None
+        self._start_t = 0.0
+        self._tokens  = 0
+
+    def start(self, label: str = None):
+        self._stop    = False
+        self._force   = label
+        self._start_t = time.time()
+        self._tokens  = 0
+        self._thread  = threading.Thread(target=self._animate, daemon=True)
+        self._thread.start()
+
+    def set(self, label: str):
+        self._force = label
+
+    def set_tokens(self, n: int):
+        self._tokens = n
+
+    def stop(self):
+        self._stop = True
+        if self._thread: self._thread.join()
+        sys.stdout.write(f"\r\033[K")
+        sys.stdout.flush()
+
+    def _animate(self):
+        i = 0
+        while not self._stop:
+            elapsed   = time.time() - self._start_t
+            label_idx = int(elapsed / 4) % len(_THINK_LABELS)
+            label     = self._force if self._force else _THINK_LABELS[label_idx]
+            tok_str   = f" · ↓ {self._tokens} tokens" if self._tokens > 0 else ""
+            sys.stdout.write(
+                f"\r\033[K{OR}{self.FRAMES[i%len(self.FRAMES)]} "
+                f"{label}...{RST} {DIM}({elapsed:.0f}s{tok_str}){RST}"
+            )
+            sys.stdout.flush()
+            time.sleep(0.08)
+            i += 1
+
+
+class UndoManager:
+    """Backs up files before writing, supports single-level undo."""
+
+    UNDO_DIR = os.path.join(os.path.expanduser("~"), ".moon_undo")
+
+    def __init__(self):
+        os.makedirs(self.UNDO_DIR, exist_ok=True)
+        self._manifest: list[dict] = []
+
+    def backup(self, path: str):
+        if not os.path.exists(path):
+            return
+        rel      = path.replace("/", "_").replace("\\", "_").lstrip("_")
+        ts       = str(int(time.time() * 1000))
+        backup   = os.path.join(self.UNDO_DIR, f"{ts}_{rel}")
+        shutil.copy2(path, backup)
+        self._manifest.append({"original": path, "backup": backup})
+
+    def save_manifest(self):
+        mpath = os.path.join(self.UNDO_DIR, "manifest.json")
+        try:
+            with open(mpath, "w") as f:
+                json.dump(self._manifest, f)
+        except Exception:
+            pass
+
+    def undo(self) -> str:
+        manifest = self._manifest
+        if not manifest:
+            mpath = os.path.join(self.UNDO_DIR, "manifest.json")
+            if os.path.exists(mpath):
+                try:
+                    with open(mpath) as f:
+                        manifest = json.load(f)
+                except Exception:
+                    pass
+
+        if not manifest:
+            return f"{DIM}  nothing to undo{RST}"
+
+        restored = []
+        for entry in reversed(manifest):
+            orig, bak = entry["original"], entry["backup"]
+            if os.path.exists(bak):
+                os.makedirs(os.path.dirname(os.path.abspath(orig)), exist_ok=True)
+                shutil.copy2(bak, orig)
+                restored.append(orig)
+
+        self._manifest.clear()
+        mpath = os.path.join(self.UNDO_DIR, "manifest.json")
+        try:
+            os.remove(mpath)
+        except Exception:
+            pass
+
+        if restored:
+            lines = [f"{GRN}  ✓ undone — {len(restored)} file{'s' if len(restored)>1 else ''} restored{RST}"]
+            for r in restored:
+                lines.append(f"  {DIM}↩ {r}{RST}")
+            return "\n".join(lines)
+        return f"{DIM}  nothing to restore{RST}"
+
+
+class Assistant:
+    def __init__(self, workspace: str, security_mode: str | None = None, scope: str = ""):
+        self.workspace = os.path.realpath(os.path.abspath(workspace))
+        self.fm        = FileManager(workspace)
+        self.scanner   = ProjectScanner(workspace)
+        self.ctx       = ContextEngine(workspace)
+        self.tracker   = CostTracker()
+        self.undo      = UndoManager()
+        self.history:  list[dict] = []
+        self.thinking  = Thinking()
+        self._indexed  = False
+        self.tracker.set_model(get_active_model())
+        self.session  = SessionStore()
+        self.fusion   = Fusion()
+        self.browser  = ModelBrowser(self.session)
+        self.fusion.enabled = bool(self.session.get_setting("fusion_enabled", False))
+        self.fusion.auto_mode = bool(self.session.get_setting("fusion_auto", False))
+        saved_planner  = self.session.get_setting("fusion_planner")
+        saved_executor = self.session.get_setting("fusion_executor")
+        if saved_planner and saved_planner in MODELS:
+            self.fusion.set_planner(saved_planner)
+        if saved_executor and saved_executor in MODELS:
+            self.fusion.set_executor(saved_executor)
+        # Agentic mode (persisted)
+        _cfg["agentic"] = bool(self.session.get_setting("agentic_enabled", True))
+        # Web search server tool (persisted) — off by default since,
+        # unlike everything else Moon does out of the box, it spends real
+        # OpenRouter credits per search. See !websearch.
+        _cfg["websearch"] = bool(self.session.get_setting("websearch", False))
+        self.scope    = ""
+        if scope:
+            self.set_scope(scope)
+        else:
+            last = self.session.last_project()
+            if last and last.get("scope") and last.get("project_id") == self.workspace:
+                self.set_scope(last["scope"])
+
+        mode = (security_mode or load_security_mode()).lower()
+        if mode not in SECURITY_MODES:
+            mode = DEFAULT_SECURITY_MODE
+        self.security_mode = mode
+        _cfg["security_mode"] = mode
+        _cfg["autorun"] = bool(self.session.get_setting("autorun", False))
+        if mode == "high":
+            _cfg["autorun"] = False
+
+    # ── Scope (active file/folder) ───────────────────────────────────────────────
+    @property
+    def root(self) -> str:
+        return os.path.join(self.workspace, self.scope) if self.scope else self.workspace
+
+    # ── Custom instructions (MOON.md) ────────────────────────────────────────────
+    MOON_MD_NAME = "MOON.md"
+
+    @property
+    def moon_md_path(self) -> str:
+        return os.path.join(self.workspace, self.MOON_MD_NAME)
+
+    def load_custom_instructions(self) -> str:
+        """Read MOON.md from the workspace root, if present. Re-read on
+        every call rather than cached on self — it's a small file, this
+        isn't a hot path, and it means edits made outside Moon (or via
+        !instructions edit) take effect on the very next message rather
+        than requiring a restart."""
+        try:
+            with open(self.moon_md_path, "r", encoding="utf-8") as f:
+                return f.read()
+        except Exception:
+            return ""
+
+    def _build_tool_note(self) -> str:
+        """One-line heads-up if the workspace root looks like a Gradle or
+        Maven project. Without this, the model has no way to know a build
+        might take minutes until it's already sent a command and (in the
+        worst case) watched it get cut off — better to tell it up front."""
+        try:
+            root_files = set(os.listdir(self.workspace))
+        except Exception:
+            return ""
+        for fname, tool in PROJECT_BUILD_FILES.items():
+            if fname in root_files:
+                wrapper = (" Use ./gradlew (not a bare `gradle`) — it pins the "
+                           "version this project expects."
+                           if tool == "Gradle" and "gradlew" in root_files else "")
+                return (f"This is a {tool} project.{wrapper} The first build or "
+                        "test run downloads dependencies and can take several "
+                        "minutes — that's expected, not a hang or a broken build.")
+        return ""
+
+    def _extra_system_content(self) -> str:
+        """Everything appended to the base system prompt as PROJECT NOTES:
+        auto-detected project facts first, then the person's own MOON.md,
+        so their explicit preferences visually follow (and can override)
+        anything auto-detected."""
+        parts = [p for p in (self._build_tool_note(), self.load_custom_instructions().strip()) if p]
+        return "\n\n".join(parts)
+
+    def _instructions_cmd(self, args: list[str]) -> str:
+        """!instructions            — show MOON.md (or say none exists)
+           !instructions edit       — open $EDITOR on MOON.md (creates it first)
+           !instructions clear      — delete MOON.md"""
+        sub = (args[0].lower() if args else "")
+
+        if sub == "clear":
+            try:
+                os.remove(self.moon_md_path)
+                return f"{GRN}  ✓ {self.MOON_MD_NAME} removed{RST}"
+            except FileNotFoundError:
+                return f"{DIM}  no {self.MOON_MD_NAME} to remove{RST}"
+            except Exception as e:
+                return f"{RED}  ✗ {e}{RST}"
+
+        if sub == "edit":
+            if not os.path.exists(self.moon_md_path):
+                template = (
+                    "# Instructions for Moon\n\n"
+                    "Standing preferences for this project — Moon reads this file "
+                    "and follows it on every turn.\n\n"
+                    "Examples:\n"
+                    "- Use 4-space indentation, never tabs\n"
+                    "- This is a Flask project; keep routes in app/routes/\n"
+                    "- Never touch the migrations/ folder\n"
+                )
+                try:
+                    with open(self.moon_md_path, "w", encoding="utf-8") as f:
+                        f.write(template)
+                except Exception as e:
+                    return f"{RED}  ✗ could not create {self.MOON_MD_NAME}: {e}{RST}"
+            editor = os.environ.get("EDITOR", "nano")
+            try:
+                subprocess.run([editor, self.moon_md_path])
+            except FileNotFoundError:
+                return (f"{RED}  ✗ editor '{editor}' not found{RST}\n"
+                        f"{DIM}  set $EDITOR, or edit {self.moon_md_path} directly{RST}")
+            except Exception as e:
+                return f"{RED}  ✗ {e}{RST}"
+            content = self.load_custom_instructions()
+            return (f"{GRN}  ✓ saved{RST} {DIM}({len(content)} chars) "
+                    f"— applied starting with your next message{RST}")
+
+        content = self.load_custom_instructions()
+        if not content.strip():
+            return (f"{DIM}  no {self.MOON_MD_NAME} yet — {WB}!instructions edit{RST}"
+                    f"{DIM} to create one{RST}")
+        return (f"{ACCENT}  ┌─ {self.MOON_MD_NAME} {'─'*(38-len(self.MOON_MD_NAME))}┐{RST}\n"
+                + "\n".join(f"{ACCENT}  │{RST}  {WB}{line}{RST}" for line in content.splitlines())
+                + f"\n{ACCENT}  └{'─'*48}┘{RST}\n"
+                + f"{DIM}  !instructions edit  to change{RST}")
+
+    def set_scope(self, path: str) -> tuple[bool, str]:
+        path = (path or "").strip()
+        if path in ("", ".", "/"):
+            self.scope = ""
+            return True, "workspace root"
+
+        if os.path.isabs(path):
+            full = os.path.realpath(path)
+        else:
+            full = os.path.realpath(os.path.join(self.workspace, path.strip("/")))
+
+        if full != self.workspace and not full.startswith(self.workspace + os.sep):
+            return False, f"outside workspace ({self.workspace}): {path}"
+
+        if os.path.isfile(full):
+            rel_dir = os.path.relpath(os.path.dirname(full), self.workspace)
+            self.scope = "" if rel_dir == "." else rel_dir
+            self.session.remember_project(self.workspace, name=os.path.basename(self.workspace), scope=self.scope)
+            return True, path
+        os.makedirs(full, exist_ok=True)
+        rel = os.path.relpath(full, self.workspace)
+        self.scope = "" if rel == "." else rel
+        self.session.remember_project(self.workspace, name=os.path.basename(self.workspace), scope=self.scope)
+        return True, (self.scope or "workspace root")
+
+    def _file_picker_list(self, limit: int = 25) -> list[str]:
+        entries = []
+        try:
+            for name in sorted(os.listdir(self.workspace)):
+                if name.startswith("."): continue
+                full = os.path.join(self.workspace, name)
+                entries.append(name + "/" if os.path.isdir(full) else name)
+        except OSError:
+            pass
+        return entries[:limit]
+
+    def _file_cmd(self, arg: str) -> str:
+        arg = arg.strip()
+        if not arg:
+            entries = self._file_picker_list()
+            cur = self.scope or "(workspace root)"
+            lines = [f"{WB}  active scope: {OR}{cur}{RST}", f"{DIM}  pick a folder/file, or type a new path to create one:{RST}"]
+            for i, e in enumerate(entries, 1):
+                lines.append(f"  {DIM}{i}.{RST} {WB}{e}{RST}")
+            lines.append(f"{DIM}  usage: !file <number|path>{RST}")
+            return "\n".join(lines)
+
+        entries = self._file_picker_list()
+        if arg.isdigit():
+            idx = int(arg) - 1
+            if 0 <= idx < len(entries):
+                arg = entries[idx].rstrip("/")
+            else:
+                return f"{RED}  [invalid] no entry #{arg}{RST}"
+
+        ok, msg = self.set_scope(arg)
+        if not ok:
+            return f"{RED}  ✗ {msg}{RST}"
+        return f"{GRN}  ✓ scope set →{RST} {WB}{msg}{RST}"
+
+    def _lazy_index(self):
+        if self._indexed: return
+        self._indexed = True
+        n = self.scanner.count_files()
+        if n > 0: status(f"indexed {n} files")
+
+    # ── Syntax check helper ──────────────────────────────────────────────────────
+    def _syntax_check(self, full_path: str) -> tuple[bool, str]:
+        """Quick syntax check for Python (py_compile) and JS/TS (node --check).
+        Returns (ok, error_message). (True, "") if no errors."""
+        ext = os.path.splitext(full_path)[1].lower()
+        try:
+            if ext == ".py":
+                py_compile.compile(full_path, doraise=True)
+                return True, ""
+            elif ext in (".js", ".ts", ".jsx", ".tsx", ".mjs"):
+                r = subprocess.run(f"node --check \"{full_path}\"", shell=True,
+                                   capture_output=True, text=True, timeout=10)
+                if r.returncode != 0:
+                    return False, (r.stderr or r.stdout).strip()
+                return True, ""
+        except py_compile.PyCompileError as e:
+            return False, str(e)
+        except Exception:
+            pass
+        return True, ""
+
+    # ── Main entry ───────────────────────────────────────────────────────────────
+    def chat(self, user_input: str) -> str:
+        user_input = user_input.strip()
+        if not user_input: return ""
+
+        low = user_input.lower().strip()
+
+        for slash, bang in SLASH_ALIASES.items():
+            if low == slash or low.startswith(slash + " "):
+                user_input = bang + user_input[len(slash):]
+                low = user_input.lower().strip()
+                break
+
+        # ── Built-in commands ────────────────────────────────────────────────────
+        if low.startswith("!fusion"):
+            parts = user_input.strip().split(None, 2)
+            return self._fusion_cmd(parts[1:] if len(parts) > 1 else [])
+        if low.startswith("!model search") or low.startswith("!models search"):
+            query = user_input.strip().split(None, 2)
+            return self._model_search_cmd(query[2] if len(query) > 2 else "")
+        if low in ("!model","!models"):       return self._switch_model()
+        if low.startswith("!model ") or low.startswith("!models "):
+            key = user_input.strip().split(None, 1)[1].strip()
+            return self._select_model_key(key)
+        if low in ("!help","help","?"):       return self._help()
+        if low in ("!tree","tree"):           return f"{DIM}{self.scanner.tree()}{RST}"
+        if low in ("!clear","clear"):
+            self.history.clear()
+            return f"{DIM}  [history cleared]{RST}"
+        if low in ("!undo","undo"):           return self.undo.undo()
+        if low.startswith("!instructions"):
+            parts = user_input.strip().split(None, 1)
+            return self._instructions_cmd(parts[1:] if len(parts) > 1 else [])
+        if low.startswith("!agentic"):
+            return self._agentic_cmd(user_input)
+        if low.startswith("!autorun"):
+            if self.security_mode == "high":
+                return (f"{OR}  autorun is disabled in HIGH security mode{RST}\n"
+                        f"{DIM}  every command requires manual approval · switch with !security{RST}")
+            parts = user_input.strip().split()
+            val   = parts[1].lower() if len(parts) > 1 else ""
+            if val in ("true","on","1","yes"):
+                _cfg["autorun"] = True
+                self.session.set_setting("autorun", True)
+                return f"{YL}  ⚠ autorun ON — AI commands execute immediately{RST}"
+            elif val in ("false","off","0","no"):
+                _cfg["autorun"] = False
+                self.session.set_setting("autorun", False)
+                return f"{GRN}  ✓ autorun OFF — AI commands require confirmation{RST}"
+            else:
+                state = f"{OR}ON{RST}" if _cfg["autorun"] else f"{GRN}OFF{RST}"
+                return f"  autorun: {state}  {DIM}(use !autorun true/false){RST}"
+        if low.startswith("!security"):
+            return self._security_cmd(user_input)
+        if low.startswith("!searchmode"):
+            parts = user_input.strip().split()
+            val   = parts[1].lower() if len(parts) > 1 else ""
+            if val in ("true","on","1","yes"):
+                _cfg["searchmode"] = True
+                return f"{GRN}  ✓ searchmode ON{RST} {DIM}— URLs in your messages will be fetched for context{RST}"
+            elif val in ("false","off","0","no"):
+                _cfg["searchmode"] = False
+                return f"{DIM}  · searchmode OFF — URLs will be ignored{RST}"
+            else:
+                state = f"{GRN}ON{RST}" if _cfg["searchmode"] else f"{DIM}OFF{RST}"
+                return f"  searchmode: {state}  {DIM}(use !searchmode true/false){RST}"
+        if low.startswith("!websearch"):
+            parts = user_input.strip().split()
+            val   = parts[1].lower() if len(parts) > 1 else ""
+            if val in ("true","on","1","yes"):
+                if "tools" not in get_active_tags():
+                    return (f"{YL}  ⚠ current model doesn't support tool calling{RST}\n"
+                            f"{DIM}  pick one tagged 'tools' — see !model{RST}")
+                _cfg["websearch"] = True
+                self.session.set_setting("websearch", True)
+                return (f"{GRN}  ✓ websearch ON{RST}\n"
+                        f"{YL}  ⚠ this costs OpenRouter credits per search the model runs "
+                        f"(a few searches ≈ a cent or two) — separate from token costs, "
+                        f"and NOT covered by :free models{RST}\n"
+                        f"{DIM}  the model decides for itself when to search{RST}")
+            elif val in ("false","off","0","no"):
+                _cfg["websearch"] = False
+                self.session.set_setting("websearch", False)
+                return f"{DIM}  · websearch OFF{RST}"
+            else:
+                state = f"{GRN}ON{RST}" if _cfg.get("websearch") else f"{DIM}OFF{RST}"
+                return (f"  websearch: {state}  {DIM}(use !websearch true/false){RST}\n"
+                        f"{DIM}  live search the model can invoke itself — costs credits, "
+                        f"different from !searchmode (free URL-paste fetching){RST}")
+        if low == "!cost":                    return self.tracker.summary()
+        if low == "!git":
+            gc = get_git_context(self.workspace)
+            return f"{DIM}{gc}{RST}" if gc else f"{DIM}  not a git repo{RST}"
+        if low == "!status":                  return self._status_cmd()
+        if low.startswith("!file"):
+            parts = user_input.strip().split(None, 1)
+            return self._file_cmd(parts[1] if len(parts) > 1 else "")
+        if low.startswith("!read "):
+            target = user_input.split(" ",1)[1].strip()
+            tool_line("", "Reading file", target, running=True)
+            return self.fm.read(target)
+        if low.startswith("!run "):           return self._shell(user_input.split(" ",1)[1].strip())
+        if low.startswith("!delete "):        return self._confirm_delete(user_input.split(" ",1)[1].strip())
+        if low.startswith("!mkdir "):
+            d = user_input.split(" ",1)[1].strip()
+            os.makedirs(os.path.join(self.workspace, d), exist_ok=True)
+            return f"{GRN}  ✓{RST} {WB}{d}{RST}"
+        if low.startswith("!default"):
+            parts = user_input.strip().split()
+            if len(parts) < 2: return f"{DIM}  usage: !default <number>{RST}"
+            label = set_default_model(parts[1])
+            if label:
+                self.tracker.set_model(get_active_model())
+                return f"{GRN}  ✓{RST} {WB}Default → {label}{RST} {DIM}(saved){RST}"
+            return f"{RED}  [invalid]{RST} {DIM}use !model to see numbers{RST}"
+        if low.startswith("!test"):
+            parts = user_input.strip().split(None, 1)
+            return self._run_specific_test(parts[1]) if len(parts) > 1 else self._run_tests_cmd()
+        if low.startswith("!analyse") or low.startswith("!analyze"):
+            parts = user_input.strip().split(None, 1)
+            return self._analyse_cmd(parts[1].strip() if len(parts) > 1 else None)
+        if low.startswith("!lint"):
+            parts = user_input.strip().split(None, 1)
+            return self._lint_cmd(parts[1].strip() if len(parts) > 1 else None)
+        if low.startswith("!log"):
+            parts = user_input.strip().split(None, 1)
+            return self._log_cmd(parts[1].strip() if len(parts) > 1 else None)
+        if low.startswith("!search "):
+            return self._grep(user_input.split(" ",1)[1].strip())
+        if low.startswith("!sync"):
+            parts = user_input.strip().split(None, 1)
+            return self._sync(parts[1].strip() if len(parts) > 1 else "/sdcard/moon")
+
+        if low in GREETINGS:
+            return f"{WB}  Hey. What are we building?{RST}"
+
+        self._lazy_index()
+        intent = detect_intent(user_input)
+
+        # Analyse → always goes direct, reads files itself
+        if intent == "analyse":
+            path = extract_path(user_input)
+            return self._analyse_cmd(path)
+
+        # ── Regular AI call ──────────────────────────────────────────────────────
+        mentioned = [f for f in re.findall(r'[\w./\\-]+\.\w{1,10}', user_input)
+                     if os.path.exists(os.path.join(self.workspace, f))]
+        status("Thinking")
+        agent_header(user_input[:60])
+        context = self.ctx.build_context(user_input, self.scope)
+        git_ctx = get_git_context(self.workspace, max_chars=400)
+        if git_ctx:
+            context = git_ctx + ("\n\n" + context if context else "")
+
+        # searchmode: fetch any URLs mentioned in the message
+        if _cfg["searchmode"]:
+            urls = extract_urls(user_input)
+            for u in urls:
+                tool_line("", "Reading file" if "github.com" in u or "raw.githubusercontent.com" in u else "Fetching URL", u, running=True)
+            url_ctx, _ = build_url_context(user_input)
+            if url_ctx:
+                context = url_ctx + ("\n\n" + context if context else "")
+
+        extra = ""
+        if intent == "test":
+            tool_line("", "Running tests", "", running=True)
+            result = run_tests(self.workspace)
+            extra  = f"TEST OUTPUT:\n{result['output']}"
+            if result["failed"] == 0:
+                return f"{GRN}  ✓ all tests passed{RST}"
+
+        msgs = self._build_messages(user_input, context, intent, extra)
+
+        used_fusion = False
+        if self.fusion.enabled and intent in ("generate", "patch"):
+            self.thinking.start()
+            try:
+                def _on_plan(subtasks):
+                    self.thinking.stop()
+                    tool_line("", "Fusion plan", f"{len(subtasks)} subtask(s)", running=False)
+                    for t in subtasks:
+                        if "file" in t:
+                            sys.stdout.write(f"{DIM}      · {t['file']}: {t['goal'][:70]}{RST}\n")
+                        elif "cmd" in t:
+                            sys.stdout.write(f"{DIM}      · [cmd] {t['cmd'][:70]}{RST}\n")
+                    sys.stdout.flush()
+                    self.thinking.start()
+
+                def _on_subtask(i, total, task):
+                    self.thinking.stop()
+                    if "file" in task:
+                        tool_line("", "Executing", f"[{i}/{total}] {task['file']}", running=True)
+                    elif "cmd" in task:
+                        tool_line("", "Executing", f"[{i}/{total}] cmd: {task['cmd'][:40]}", running=True)
+                    self.thinking.start()
+
+                raw = self.fusion.run(user_input, context, self.scope,
+                                      on_plan=_on_plan, on_subtask_start=_on_subtask)
+                used_fusion = True
+            except FusionError as e:
+                tool_line("", "Fusion failed", f"{e} — falling back to single model", running=False)
+                raw = self._call(msgs)
+            finally:
+                self.thinking.stop()
+        else:
+            self.thinking.start()
+            try:
+                raw = self._call(msgs)
+            finally:
+                self.thinking.stop()
+
+        self.tracker.track(msgs, raw)
+        self.history.append({"role": "user",     "content": user_input})
+        self.history.append({"role": "assistant", "content": raw})
+        if len(self.history) > MAX_HISTORY * 2:
+            self.history = self.history[-(MAX_HISTORY * 2):]
+
+        # ── Agentic loop vs single-pass ──────────────────────────────────────────
+        if _cfg["agentic"] and intent in ("generate", "patch", "test", "debug"):
+            result = self._agentic_loop(raw, msgs, intent)
+        else:
+            result, _ = self._process(raw)
+            if intent in ("generate","patch","test","debug"):
+                result = self._tool_loop(result)
+
+        if result: status("Done")
+        return result
+
+    # ── Model call (single choke point) ──────────────────────────────────────────
+    def _call(self, msgs: list, max_tokens: int = 16000) -> str:
+        """Every direct call to the model goes through here. Two things
+        layered on top of a plain call_openrouter():
+          1. call_resilient() — if the active model is a free model that's
+             gone stale/unrouted, transparently retries on a different
+             free model and switches to it for future turns too.
+          2. the web-search server tool — attached only when !websearch is
+             on AND the active model actually supports tool calling;
+             otherwise OpenRouter would just reject the request.
+        """
+        tools = None
+        if _cfg.get("websearch") and "tools" in get_active_tags():
+            tools = [WEB_SEARCH_TOOL]
+        content, note = call_resilient(msgs, get_active_model(), max_tokens=max_tokens, tools=tools)
+        if note:
+            tool_line("", "Model switched", note, running=False)
+        return content
+
+    def _build_messages(self, user_input, context, intent="generate", extra=""):
+        system = (build_system_prompt(self.security_mode, self._extra_system_content())
+                   + "\n\n" + INTENT_PROMPTS.get(intent, ""))
+        if self.scope:
+            system += (f"\n\nACTIVE SCOPE: you may only read/write/create/delete files inside "
+                       f"'{self.scope}/' (relative to the project root). Paths you give to "
+                       f"write_file/delete_file should be relative to this scope or to the "
+                       f"project root — either way, anything outside '{self.scope}/' will be "
+                       f"blocked. Do not attempt to create files elsewhere in the project.")
+        if context: system += f"\n\nPROJECT CONTEXT:\n{context}"
+        if extra:   system += f"\n\n{extra}"
+        msgs = [{"role": "system", "content": system}]
+        msgs += self.history[-(MAX_HISTORY * 2):]
+        msgs.append({"role": "user", "content": user_input})
+        return msgs
+
+    # ── Agentic loop: iterative observe → fix ────────────────────────────────────
+    def _agentic_loop(self, initial_raw: str, initial_msgs: list, intent: str) -> str:
+        """
+        Iterative agentic loop:
+        1. Process the AI response (write files, run commands)
+        2. Observe results (syntax check, command output)
+        3. If errors: re-run with error context injected, up to MAX_ITERATIONS
+        4. Show live progress: [1/3] Writing files..., [2/3] Running tests...
+        """
+        all_output = []
+        raw = initial_raw
+        msgs = list(initial_msgs)
+
+        for iteration in range(1, MAX_ITERATIONS + 1):
+            # Step 1: Process the response
+            if iteration == 1:
+                tool_line("", f"[{iteration}/{MAX_ITERATIONS}] Writing files...", "", running=False)
+            else:
+                tool_line("", f"[{iteration}/{MAX_ITERATIONS}] Fixing errors...", "", running=False)
+
+            result, files_written = self._process(raw)
+            if result:
+                all_output.append(result)
+
+            # Step 2: Observe — syntax check written files
+            observations = []
+            for path, _lines in files_written:
+                full = path if os.path.isabs(path) else os.path.join(self.root, path)
+                if not os.path.exists(full):
+                    continue
+                ok, err = self._syntax_check(full)
+                if not ok:
+                    observations.append(f"SYNTAX ERROR in {path}:\n{err}")
+
+            # Step 3: run_cmd output is already captured live inside
+            # _process() -> self._shell(); nothing further to do here.
+
+            # Step 4: If no errors, we're done
+            if not observations:
+                if iteration == 1:
+                    # Still run the tool loop for test/debug intents
+                    if intent in ("generate", "patch", "test", "debug"):
+                        tool_result = self._tool_loop(result)
+                        if tool_result and tool_result != result:
+                            all_output = [tool_result]
+                break
+
+            # Step 5: Errors found — inject and re-run
+            if iteration < MAX_ITERATIONS:
+                error_ctx = "\n\n".join(observations[:3])  # cap to avoid token bloat
+                tool_line("", f"[{iteration}/{MAX_ITERATIONS}] Errors found, fixing...", error_ctx[:60], running=True)
+
+                # Build fix messages with error observations
+                fix_system = build_system_prompt(self.security_mode, self._extra_system_content())
+                fix_user = (
+                    f"The previous response had syntax errors. Fix them.\n\n"
+                    f"OBSERVATIONS:\n{error_ctx}\n\n"
+                    f"Fix the errors using write_file tags. Write the COMPLETE corrected file."
+                )
+                fix_msgs = [
+                    {"role": "system", "content": fix_system},
+                    {"role": "user", "content": fix_user},
+                ]
+
+                self.thinking.start(f"Fixing errors...")
+                try:
+                    raw = self._call(fix_msgs)
+                finally:
+                    self.thinking.stop()
+                self.tracker.track(fix_msgs, raw)
+            else:
+                all_output.append(f"{RED}  ✗ max iterations reached — {len(observations)} error(s) remain{RST}")
+
+        return "\n".join(all_output) if all_output else ""
+
+    # ── Response processor ───────────────────────────────────────────────────────
+    def _process(self, response: str) -> tuple[str, list]:
+        out, remaining, files_written = [], response, []
+
+        # unified diffs
+        for m in re.compile(r'```diff\n(.*?)```', re.DOTALL).finditer(remaining):
+            diff = m.group(1)
+            fm = re.search(r'---\s+a/([^\n]+)', diff)
+            if fm:
+                fname = fm.group(1).strip()
+                full  = fname if os.path.isabs(fname) else os.path.join(self.root, fname)
+                safe, resolved = validate_path(full, self.root)
+                if not safe:
+                    out.append(f"{RED}  ✗ blocked path (outside active scope): {fname}{RST}")
+                    continue
+                tool_line("", "Applying patch", fname, running=True)
+                self.undo.backup(resolved)
+                result = self.fm.apply_diff(os.path.relpath(resolved, self.workspace), diff)
+                out.append(f"{GRN}  ✓{RST} {WB}{result}{RST}")
+        remaining = re.sub(r'```diff\n.*?```', '', remaining, flags=re.DOTALL)
+
+        # write_file — NOW goes through self.fm (FileManager) instead of raw open()
+        for m in re.compile(r'<write_file\s+path=["\']([^"\']+)["\']>\n?(.*?)</write_file>', re.DOTALL).finditer(response):
+            path, content = m.group(1).strip(), m.group(2)
+            safe, resolved = validate_path(path if os.path.isabs(path) else os.path.join(self.root, path), self.root)
+            if not safe:
+                out.append(f"{RED}  ✗ blocked path (outside active scope): {path}{RST}")
+                continue
+            full = resolved
+            self.undo.backup(full)
+            # Use FileManager for the write instead of raw open()
+            rel_path = os.path.relpath(full, self.workspace)
+            self.fm.write(rel_path, content, silent=True)
+            lines_n = len(content.splitlines())
+            files_written.append((path, lines_n))
+            out.append(f"{GRN}  ✓{RST} {WB}{path}{RST} {DIM}({lines_n} lines){RST}")
+        self.undo.save_manifest()
+        remaining = re.sub(r'<write_file\s+path=["\'][^"\']+["\']>\n?.*?</write_file>', '', remaining, flags=re.DOTALL)
+
+        # run_cmd — autorun check + path validation
+        for m in re.compile(r'<run_cmd>\n?(.*?)</run_cmd>', re.DOTALL).finditer(response):
+            cmd = m.group(1).strip()
+            safe, why = self._check_cmd(cmd)
+            if not safe:
+                out.append(f"{RED}  ✗ blocked command: {cmd[:60]}{RST}\n{DIM}    {why}{RST}")
+                continue
+            tool_line("", "Bash", cmd, running=False)
+            if _cfg["autorun"] and self.security_mode != "high":
+                out.append(self._shell(cmd))
+            else:
+                if confirm_cmd(cmd):
+                    out.append(self._shell(cmd))
+                else:
+                    out.append(f"{DIM}  skipped{RST}")
+        remaining = re.sub(r'<run_cmd>\n?.*?</run_cmd>', '', remaining, flags=re.DOTALL)
+
+        # delete_file — path validation
+        for m in re.compile(r'<delete_file\s+path=["\']([^"\']+)["\']/?>', re.DOTALL).finditer(response):
+            path = m.group(1).strip()
+            full = path if os.path.isabs(path) else os.path.join(self.root, path)
+            safe, resolved = validate_path(full, self.root)
+            if not safe:
+                out.append(f"{RED}  ✗ blocked delete (outside active scope): {path}{RST}")
+                continue
+            self.undo.backup(resolved)
+            out.append(f"{GRN}  ✓{RST} {WB}{self.fm.delete(os.path.relpath(resolved, self.workspace))}{RST}")
+        remaining = re.sub(r'<delete_file[^>]+/?>', '', remaining)
+
+        # fallback code fences → auto-save (also through fm now)
+        ext_map = {"python":"py","py":"py","javascript":"js","js":"js","typescript":"ts",
+                   "html":"html","css":"css","bash":"sh","sh":"sh","java":"java",
+                   "go":"go","rust":"rs","cpp":"cpp","c":"c","json":"json","yaml":"yml","sql":"sql"}
+        fc = 0
+        for m in re.compile(r'```(\w+)?\n(.*?)```', re.DOTALL).finditer(remaining):
+            lang, code = (m.group(1) or "txt").lower(), m.group(2)
+            fc += 1
+            fname = f"output.{ext_map.get(lang,lang)}" if fc==1 else f"output_{fc}.{ext_map.get(lang,lang)}"
+            full  = os.path.join(self.root, fname)
+            self.undo.backup(full)
+            rel_path = os.path.relpath(full, self.workspace)
+            self.fm.write(rel_path, code, silent=True)
+            lines = len(code.splitlines())
+            files_written.append((fname, lines))
+            out.append(f"{GRN}  ✓{RST} {WB}{fname}{RST} {DIM}(auto-saved · {lines} lines){RST}")
+        remaining = re.sub(r'```\w*\n.*?```', '', remaining, flags=re.DOTALL)
+
+        if len(files_written) > 1:
+            out.append(f"\n{W}  ▸ {len(files_written)} files · {sum(l for _,l in files_written)} lines total{RST}")
+
+        # leftover prose — strip markdown formatting
+        leftover = re.sub(r'<[^>]+>', '', remaining).strip()
+        if leftover:
+            out.append(f"{WB}{clean_markdown(leftover)}{RST}")
+
+        return "\n".join(out) if out else "", files_written
+
+    # ── Analyse: file-by-file, proper live status, no markdown leakage ──────────
+    def _analyse_cmd(self, target: str | None) -> str:
+        out = []
+
+        if target:
+            target = target.strip().replace("~", os.path.expanduser("~")).rstrip(".,/")
+            if not os.path.isabs(target):
+                for base in (self.workspace, "/sdcard", os.path.expanduser("~"), "/storage/emulated/0"):
+                    cand = os.path.join(base, target)
+                    if os.path.exists(cand):
+                        target = cand
+                        break
+
+        if target and os.path.isdir(target):
+            files = []
+            for root, dirs, fs in os.walk(target):
+                dirs[:] = [d for d in dirs if not d.startswith('.')
+                           and d not in ('node_modules','__pycache__','.git','dist','build','vendor')]
+                for f in sorted(fs):
+                    if os.path.splitext(f)[1].lower() in CODE_EXTS:
+                        files.append(os.path.join(root, f))
+        elif target and os.path.isfile(target):
+            files = [target]
+        else:
+            files = [
+                os.path.join(root, f)
+                for root, _, fs in os.walk(self.workspace)
+                for f in fs if os.path.splitext(f)[1].lower() in CODE_EXTS
+            ]
+
+        if not files:
+            if target:
+                return f"{RED}  path not found: {target}{RST}\n{DIM}  tip: use !analyse /sdcard/yourfolder{RST}"
+            return f"{DIM}  no code files found{RST}"
+
+        total_files   = len(files)
+        total_bugs    = 0
+        patched_files = []
+
+        agent_header(f"Analysing {total_files} file{'s' if total_files>1 else ''} in {os.path.basename(target or self.workspace)}")
+        sys.stdout.write("\n".join(out) + ("\n" if out else ""))
+        sys.stdout.flush()
+        out = []
+
+        for idx, fpath in enumerate(files, 1):
+            if not os.path.exists(fpath): continue
+            fname = os.path.basename(fpath)
+            rel   = os.path.relpath(fpath, target or self.workspace) if (target and os.path.isdir(target or "")) else fname
+
+            tool_line("", "Reading file", rel, running=True)
+
+            try:
+                with open(fpath, "r", encoding="utf-8", errors="ignore") as fh:
+                    raw_content = fh.read()
+            except Exception as e:
+                status(f"  skip {fname} — {e}")
+                continue
+
+            raw_content = sanitize_file_content(raw_content)
+            line_count = len(raw_content.splitlines())
+
+            lint_r   = lint_file(fpath, os.path.dirname(fpath))
+            lint_str = f"\n\n[lint via {lint_r['tool']}]:\n{lint_r['output'][:400]}" if lint_r["tool"] else ""
+            if lint_r["tool"]:
+                tool_line("", "Lint", f"{rel} via {lint_r['tool']}", running=True)
+
+            numbered   = "\n".join(f"{i+1:5}: {l}" for i, l in enumerate(raw_content.splitlines()))
+            file_block = f"=== FILE: {rel} (full path: {fpath}) ===\n{numbered}{lint_str}"
+
+            msgs = [
+                {"role": "system", "content": ANALYSE_SYSTEM},
+                {"role": "user",   "content": f"Analyse this file and fix all bugs:\n\n{file_block}"}
+            ]
+
+            tool_line("", "Analyse", f"{rel} · {line_count} lines", running=False)
+            self.thinking.start()
+            try:
+                ai_raw = self._call(msgs)
+            finally:
+                self.thinking.stop()
+
+            self.tracker.track(msgs, ai_raw)
+
+            bugs     = re.findall(r'Bug \[([^\]]+)\]:\s*([^\n]+)', ai_raw)
+            is_clean = bool(re.search(r'Clean:\s*' + re.escape(fname), ai_raw, re.IGNORECASE))
+
+            if bugs:
+                total_bugs += len(bugs)
+                out.append(f"\n{WB}  {rel}{RST}  {YL}({len(bugs)} bug{'s' if len(bugs)>1 else ''} found){RST}")
+                for loc, desc in bugs:
+                    lnum   = re.search(r':(\d+)', loc)
+                    ln_str = lnum.group(1) if lnum else "?"
+                    tool_line("", "Patch", f"line {ln_str} — {clean_markdown(desc[:55])}")
+                    out.append(f"  {YL}·{RST} {DIM}line {ln_str}:{RST} {WB}{clean_markdown(desc)}{RST}")
+
+                _, written = self._process(ai_raw)
+                if written:
+                    patched_files.extend(written)
+                    for ppath, plines in written:
+                        out.append(f"  {GRN}✓ patched:{RST} {WB}{ppath}{RST} {DIM}({plines} lines){RST}")
+                else:
+                    out.append(f"  {YL}⚠ bugs reported but no patch written{RST}")
+
+            elif is_clean:
+                out.append(f"  {GRN}✓{RST} {DIM}{rel} — clean{RST}")
+            else:
+                plain = re.sub(r'<[^>]+>', '', ai_raw).strip()
+                plain = clean_markdown(plain)
+                if plain:
+                    out.append(f"\n{WB}  {rel}:{RST}")
+                    for line in plain.splitlines()[:15]:
+                        out.append(f"  {DIM}{line}{RST}")
+                _, written = self._process(ai_raw)
+
+            sys.stdout.write("\n".join(out) + "\n")
+            sys.stdout.flush()
+            out = []
+
+        summary = []
+        if total_bugs == 0:
+            summary.append(f"\n{GRN}  ✓ all {total_files} files clean — no bugs found{RST}")
+        else:
+            summary.append(
+                f"\n{WB}  ▸ {total_bugs} bug{'s' if total_bugs>1 else ''} found"
+                f"  ·  {len(patched_files)} file{'s' if len(patched_files)>1 else ''} patched{RST}"
+            )
+            summary.append(f"{DIM}  tip: run !undo to revert all patches{RST}")
+
+        return "\n".join(summary)
+
+    # ── Tool loop ────────────────────────────────────────────────────────────────
+    def _tool_loop(self, prev_result: str) -> str:
+        out_lines = [prev_result] if prev_result else []
+        written   = re.findall(r'✓\s+(\S+\.\w+)', prev_result or "")
+        runnable  = [f for f in written if os.path.splitext(f)[1].lower() in RUNNERS]
+        if not runnable: return prev_result or ""
+
+        for attempt in range(1, MAX_FIX_LOOPS + 1):
+            errors = {}
+            for path in runnable:
+                full = path if os.path.isabs(path) else os.path.join(self.workspace, path)
+                if not os.path.exists(full): continue
+                r = self._run_capture(full)
+                if r["error"]: errors[path] = r["output"]
+
+            if not errors:
+                out_lines.append(f"{GRN}  ✓ ran OK{RST}")
+                break
+
+            first_err = next(iter(errors.values()))
+            m = re.search(r'([\w]+error|[\w]+exception):?\s*([^\n]{0,60})', first_err, re.IGNORECASE)
+            summary = m.group(0).strip() if m else f"{len(errors)} file(s) errored"
+
+            out_lines.append(f"\n{YL}  ⚠ {summary}{RST}")
+            for path, err in errors.items():
+                for line in err.strip().splitlines()[:6]:
+                    out_lines.append(f"  {DIM}{line}{RST}")
+
+            if attempt == MAX_FIX_LOOPS:
+                out_lines.append(f"{RED}  ✗ max fix attempts reached{RST}")
+                break
+
+            out_lines.append(f"{DIM}  ↻ fixing... ({attempt}/{MAX_FIX_LOOPS}){RST}")
+            # Read files through fm instead of raw open()
+            files_ctx = "\n".join(
+                f"{p}:\n" + self.fm.read_capped(p, 1200)
+                for p in runnable if self.fm.exists(p)
+            )
+            fix_msgs = [
+                {"role": "system", "content": build_system_prompt(self.security_mode, self._extra_system_content())},
+                {"role": "user",   "content":
+                    "Fix ALL errors. Use write_file tags only.\n\n"
+                    "ERRORS:\n" + "\n\n".join(f"[{p}]\n{e}" for p,e in errors.items()) +
+                    f"\n\nFILES:\n{files_ctx}"}
+            ]
+            self.thinking.start(f"Fixing: {summary[:40]}...")
+            try:
+                fix_raw = self._call(fix_msgs)
+            finally:
+                self.thinking.stop()
+            fix_out, _ = self._process(fix_raw)
+            if fix_out: out_lines.append(fix_out)
+            new_w = re.findall(r'✓\s+(\S+\.\w+)', fix_out or "")
+            if new_w: runnable = [f for f in new_w if os.path.splitext(f)[1].lower() in RUNNERS]
+
+        return "\n".join(out_lines)
+
+    def _run_capture(self, full_path: str) -> dict:
+        ext  = os.path.splitext(full_path)[1].lower()
+        tmpl = RUNNERS.get(ext)
+        if not tmpl: return {"output":"", "error":False}
+        cmd  = tmpl.format(file=full_path, stem=os.path.splitext(os.path.basename(full_path))[0])
+        try:
+            t = cmd_timeout(cmd, default=15)
+            r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                               timeout=t, cwd=self.workspace)
+            out = (r.stdout + r.stderr).strip()
+            err_kws = ("error","traceback","exception","syntaxerror","nameerror",
+                       "typeerror","importerror","fatal","undefined is not")
+            has_err = r.returncode != 0 or any(k in out.lower() for k in err_kws)
+            return {"output": out, "error": has_err}
+        except subprocess.TimeoutExpired:
+            return {"output":"[timeout]", "error":True}
+        except Exception as e:
+            return {"output":str(e), "error":True}
+
+    # ── Lint ─────────────────────────────────────────────────────────────────────
+    def _lint_cmd(self, target: str | None) -> str:
+        exts = (".py",".js",".ts",".sh",".go")
+        if target:
+            target = target.replace("~", os.path.expanduser("~"))
+            files  = [target] if os.path.isfile(target) else [
+                os.path.join(r, f)
+                for r, _, fs in os.walk(target)
+                for f in fs if os.path.splitext(f)[1].lower() in exts
+            ][:10]
+        else:
+            files = [
+                os.path.join(r, f)
+                for r, _, fs in os.walk(self.workspace)
+                for f in fs if os.path.splitext(f)[1].lower() in exts
+            ][:10]
+        if not files: return f"{DIM}  no lintable files found{RST}"
+        return "\n".join(
+            fmt_lint(os.path.basename(p), lint_file(p, os.path.dirname(p)))
+            for p in files
+        )
+
+    # ── Log ──────────────────────────────────────────────────────────────────────
+    def _log_cmd(self, target: str | None) -> str:
+        if target:
+            full = target if os.path.isabs(target) else os.path.join(self.workspace, target)
+            if not os.path.exists(full): return f"{RED}  not found: {target}{RST}"
+            return f"{DIM}{tail_log(full)}{RST}"
+        logs = find_logs(self.workspace)
+        if not logs: return f"{DIM}  no log files found{RST}"
+        out = []
+        for log in logs[:3]:
+            out.append(f"{WB}  {os.path.relpath(log, self.workspace)}{RST}")
+            out.append(f"{DIM}{tail_log(log, lines=20)}{RST}")
+        return "\n".join(out)
+
+    # ── Grep ─────────────────────────────────────────────────────────────────────
+    def _grep(self, pattern: str) -> str:
+        tool_line("", "Searching repo", pattern, running=True)
+        results = []
+        for root, _, files in os.walk(self.workspace):
+            for fname in files:
+                fpath = os.path.join(root, fname)
+                try:
+                    with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                        for i, line in enumerate(f, 1):
+                            if pattern.lower() in line.lower():
+                                rel = os.path.relpath(fpath, self.workspace)
+                                results.append(f"  {WB}{rel}{RST}:{DIM}{i}{RST}  {line.rstrip()}")
+                except Exception: pass
+        if not results: return f"{DIM}  no matches for '{pattern}'{RST}"
+        return f"{WB}  {len(results)} matches for '{pattern}'{RST}\n" + "\n".join(results[:50])
+
+    # ── Sync ─────────────────────────────────────────────────────────────────────
+    def _sync(self, src: str) -> str:
+        src = os.path.expanduser(src).rstrip("/") or "/"
+        dst = os.path.join(os.path.expanduser("~"), "moon")
+        bak = dst + ".bak"
+        if not os.path.isdir(src):
+            return f"{RED}  not found: {src}{RST}"
+        if os.path.exists(dst) and (os.path.realpath(src) == os.path.realpath(dst)
+                                    or _within(os.path.realpath(dst), os.path.realpath(src))
+                                    or _within(os.path.realpath(src), os.path.realpath(dst))):
+            return f"{RED}  ✗ source and ~/moon overlap — pick a separate folder{RST}"
+        if not os.path.exists(os.path.join(src, "main.py")):
+            return f"{RED}  ✗ {src} doesn't look like a Moon folder (no main.py) — nothing changed{RST}"
+        out = [f"{DIM}  sync {src} → {dst}{RST}"]
+        if os.path.exists(dst):
+            try:
+                backup_tree(dst, bak)
+            except Exception as e:
+                return f"{RED}  ✗ backup failed, nothing changed: {e}{RST}"
+            out.append(f"{DIM}  · backed up → moon.bak{RST}")
+        try:
+            res = sync_tree(src, dst, require=("main.py",))
+        except (SyncError, OSError) as e:
+            tip = f" (your previous copy is in {bak})" if os.path.exists(bak) else ""
+            return f"{RED}  ✗ failed: {e}{tip}{RST}"
+        out.append(f"{GRN}  ✓ synced{RST} {DIM}({res.copied} files, {res.deleted} removed){RST}")
+        if res.kept:
+            out.append(f"{DIM}  · kept local: {', '.join(res.kept)}{RST}")
+        out.append(f"{GRN}  ✓ restart to apply{RST}")
+        return "\n".join(out)
+
+    # ── Tests ────────────────────────────────────────────────────────────────────
+    def _run_tests_cmd(self) -> str:
+        tool_line("", "Running tests", "", running=True)
+        result = run_tests(self.workspace)
+        out = format_test_result(result)
+        if result["failed"] > 0:
+            out += f"\n{DIM}  tip: say 'fix the failing tests'{RST}"
+        return out
+
+    def _run_specific_test(self, target: str) -> str:
+        status(f"running: {target}")
+        result = run_specific_test(target, self.workspace)
+        out    = format_test_result(result)
+        if result["failed"] > 0:
+            out += f"\n{DIM}  tip: say 'fix the failing tests'{RST}"
+        return out
+
+    # ── Status ───────────────────────────────────────────────────────────────────
+    def _status_cmd(self) -> str:
+        hist    = len(self.history) // 2
+        git_str = ""
+        if is_git_repo(self.workspace):
+            branch = subprocess.run("git branch --show-current", shell=True,
+                                    capture_output=True, text=True, cwd=self.workspace).stdout.strip()
+            git_str = f"\n{DIM}  git      :{RST} {WB}{branch}{RST}"
+        autorun_str = (f"{DIM}n/a (high){RST}" if self.security_mode == "high"
+                        else (f"{OR}on{RST}" if _cfg["autorun"] else f"{GRN}off{RST}"))
+        search_str = f"{GRN}on{RST}" if _cfg["searchmode"] else f"{DIM}off{RST}"
+        websearch_str = f"{YL}on ($){RST}" if _cfg.get("websearch") else f"{DIM}off{RST}"
+        fusion_str = f"{OR}on{RST}" if self.fusion.enabled else f"{DIM}off{RST}"
+        agentic_str = f"{OR}on{RST}" if _cfg["agentic"] else f"{DIM}off{RST}"
+        return (f"{DIM}  model    :{RST} {WB}{get_active_label()}{RST}"
+                f"{git_str}\n"
+                f"{DIM}  security :{RST} {WB}{self.security_mode}{RST}\n"
+                f"{DIM}  autorun  :{RST} {autorun_str}\n"
+                f"{DIM}  searchmode:{RST} {search_str}\n"
+                f"{DIM}  websearch:{RST} {websearch_str}\n"
+                f"{DIM}  fusion   :{RST} {fusion_str}\n"
+                f"{DIM}  agentic  :{RST} {agentic_str}\n"
+                f"{DIM}  ws       :{RST} {WB}{self.workspace}{RST}\n"
+                f"{DIM}  scope    :{RST} {OR}{self.scope or '/'}{RST}\n"
+                f"{DIM}  files    :{RST} {WB}{self.scanner.count_files()}{RST}\n"
+                f"{DIM}  history  :{RST} {WB}{hist} turns{RST}\n"
+                f"{self.tracker.summary()}")
+
+    # ── Shell ────────────────────────────────────────────────────────────────────
+    def _check_cmd(self, cmd: str) -> tuple[bool, str]:
+        """Pre-flight check for a model-issued shell command (see core/cmd_guard.py).
+        medium/high: every path the command names must resolve inside the workspace.
+        low: only the system denylist (BLOCKED_PREFIXES) applies."""
+        strict = self.security_mode in ("medium", "high")
+        if strict:
+            path_ok = lambda real: validate_path(real, self.workspace)[0]
+        else:
+            path_ok = lambda real: not _is_blocked(real)
+        return check_command(cmd, self.workspace, strict=strict, path_ok=path_ok)
+
+    def _shell(self, cmd: str) -> str:
+        try:
+            r = subprocess.run(cmd, shell=True, capture_output=True,
+                               text=True, timeout=cmd_timeout(cmd), cwd=self.workspace)
+            out = (r.stdout + r.stderr).strip()
+            return f"{DIM}{out}{RST}" if out else f"{DIM}  [done]{RST}"
+        except subprocess.TimeoutExpired:
+            return f"{RED}  [timeout after {cmd_timeout(cmd)}s]{RST}"
+        except Exception as e:
+            return f"{RED}  [error] {e}{RST}"
+
+    # ── Fusion ───────────────────────────────────────────────────────────────────
+    def _fusion_cmd(self, args: list[str]) -> str:
+        if not args:
+            return (f"{WB}  {self.fusion.status()}{RST}\n"
+                    f"{DIM}  usage: !fusion <on|off|auto|planner <key>|executor <key>|status>{RST}\n"
+                    f"{DIM}  {self.fusion.plan_tree()}{RST}")
+
+        sub = args[0].lower()
+
+        if sub in ("on", "true", "1"):
+            self.fusion.enabled = True
+            self.session.set_setting("fusion_enabled", True)
+            return f"{GRN}  ✓ fusion ON{RST} {DIM}— requests now run through planner → executor (free models only){RST}"
+
+        if sub in ("off", "false", "0"):
+            self.fusion.enabled = False
+            self.session.set_setting("fusion_enabled", False)
+            return f"{DIM}  fusion OFF — back to single-model responses{RST}"
+
+        if sub == "auto":
+            ok, planner_label, executor_label = self.fusion.set_auto()
+            if ok:
+                self.fusion.enabled = True
+                self.session.set_setting("fusion_enabled", True)
+                self.session.set_setting("fusion_auto", True)
+                self.session.set_setting("fusion_planner", self.fusion.planner_key)
+                self.session.set_setting("fusion_executor", self.fusion.executor_key)
+                return (f"{GRN}  ✓ fusion AUTO ON{RST}\n"
+                        f"{DIM}  planner  :{RST} {WB}{planner_label}{RST}\n"
+                        f"{DIM}  executor :{RST} {WB}{executor_label}{RST}")
+            return f"{RED}  ✗ no free models available for auto mode{RST}"
+
+        if sub == "status":
+            return f"{WB}  {self.fusion.status()}{RST}\n{DIM}  {self.fusion.plan_tree()}{RST}"
+
+        if sub == "planner":
+            if len(args) < 2:
+                return f"{RED}  usage: !fusion planner <key>{RST}"
+            ok, msg = self.fusion.set_planner(args[1].strip())
+            if ok:
+                self.session.set_setting("fusion_planner", args[1].strip())
+                self.fusion.auto_mode = False
+                self.session.set_setting("fusion_auto", False)
+                return f"{GRN}  ✓ planner →{RST} {WB}{msg}{RST}"
+            return f"{RED}  ✗ {msg}{RST}"
+
+        if sub == "executor":
+            if len(args) < 2:
+                return f"{RED}  usage: !fusion executor <key>{RST}"
+            ok, msg = self.fusion.set_executor(args[1].strip())
+            if ok:
+                self.session.set_setting("fusion_executor", args[1].strip())
+                self.fusion.auto_mode = False
+                self.session.set_setting("fusion_auto", False)
+                return f"{GRN}  ✓ executor →{RST} {WB}{msg}{RST}"
+            return f"{RED}  ✗ {msg}{RST}"
+
+        return f"{RED}  [unknown] !fusion {sub}{RST}"
+
+    # ── Agentic toggle ───────────────────────────────────────────────────────────
+    def _agentic_cmd(self, user_input: str) -> str:
+        parts = user_input.strip().split()
+        val   = parts[1].lower() if len(parts) > 1 else ""
+        if val in ("true","on","1","yes"):
+            _cfg["agentic"] = True
+            self.session.set_setting("agentic_enabled", True)
+            return f"{GRN}  ✓ agentic ON{RST} {DIM}— iterative observe→fix loop (up to {MAX_ITERATIONS} iterations){RST}"
+        elif val in ("false","off","0","no"):
+            _cfg["agentic"] = False
+            self.session.set_setting("agentic_enabled", False)
+            return f"{DIM}  agentic OFF — single-pass responses{RST}"
+        else:
+            state = f"{OR}ON{RST}" if _cfg["agentic"] else f"{DIM}OFF{RST}"
+            return f"  agentic: {state}  {DIM}(use !agentic true/false){RST}"
+
+    # ── Model ────────────────────────────────────────────────────────────────────
+    def _model_search_cmd(self, query: str) -> str:
+        query = query.strip()
+        if not query:
+            return (f"{DIM}  usage: !model search <text>   (e.g. !model search vision){RST}\n"
+                    f"{DIM}  add 'free' to filter, e.g. !model search free coder{RST}")
+
+        free_only = False
+        terms = query.split()
+        if "free" in [t.lower() for t in terms]:
+            free_only = True
+            terms = [t for t in terms if t.lower() != "free"]
+        q = " ".join(terms)
+
+        try:
+            results = search_models(q, free_only=free_only, sort="most-popular", limit=15)
+        except (ConnectionError, RuntimeError) as e:
+            return f"{RED}  ✗ search failed: {e}{RST}"
+
+        register_search_results(results)
+        return format_search_results(results, query)
+
+    def _select_model_key(self, key: str) -> str:
+        """Select a model by key — works for both the curated MODELS
+        list (e.g. '3') and the most recent search results (e.g. 's2')."""
+        label = set_model(key)
+        if label:
+            self.tracker.set_model(get_active_model())
+            return f"{GRN}  ✓{RST} {WB}Model → {label}{RST}"
+        return f"{RED}  [invalid] no model for key '{key}'{RST}"
+
+    def _switch_model(self) -> str:
+        """Launch the two-level provider/model browser."""
+        model = self.browser.interact()
+        if model is None:
+            return f"{DIM}  [cancelled]{RST}"
+
+        # Check if user requested a search from the browser
+        if isinstance(model, dict) and "_search" in model:
+            return self._model_search_cmd(model["_search"])
+
+        # Register the selected model as a search result so set_model works
+        from ai.router import _search_results
+        key = "b1"
+        _search_results[key] = {
+            "label": model.get("name", model.get("id", "")),
+            "id":    model["id"],
+            "free":  model.get("free", False),
+            "tags":  [t for t, has in [("free", model.get("free")),
+                                       ("tools", model.get("supports_tools")),
+                                       ("reason", model.get("supports_reasoning"))] if has],
+        }
+        return self._select_model_key(key)
+
+    # ── Security mode ────────────────────────────────────────────────────────────
+    def _security_cmd(self, user_input: str) -> str:
+        parts = user_input.strip().split(None, 1)
+        arg   = parts[1].strip().lower() if len(parts) > 1 else ""
+
+        if not arg:
+            lines = [
+                f"{DIM}  current  :{RST} {WB}{self.security_mode}{RST}",
+                f"{DIM}  ws       :{RST} {WB}{self.workspace}{RST}",
+                "",
+                f"{WB}  low{RST}    {DIM}— full access: workspace, ~, /sdcard, /storage (system dirs blocked){RST}",
+                f"{WB}  medium{RST} {DIM}— sandboxed to /sdcard/{SANDBOX_DIR_NAME}, commands follow !autorun{RST}",
+                f"{WB}  high{RST}   {DIM}— sandboxed to /sdcard/{SANDBOX_DIR_NAME}, every command needs approval{RST}",
+                "",
+                f"{DIM}  usage: !security <low|medium|high>  (restart Moon to apply){RST}",
+            ]
+            return "\n".join(lines)
+
+        if arg not in SECURITY_MODES:
+            return f"{RED}  [invalid]{RST} {DIM}use: low, medium, or high{RST}"
+
+        save_security_mode(arg)
+        if arg in ("medium", "high"):
+            sandbox = _find_or_create_sandbox()
+            return (f"{GRN}  ✓{RST} {WB}security → {arg}{RST} {DIM}(saved){RST}\n"
+                    f"{DIM}  sandbox  : {WB}{sandbox}{RST}\n"
+                    f"{OR}  restart Moon to switch the workspace into the sandbox{RST}")
+        return (f"{GRN}  ✓{RST} {WB}security → {arg}{RST} {DIM}(saved){RST}\n"
+                f"{OR}  restart Moon to apply{RST}")
+
+    def _confirm_delete(self, path: str) -> str:
+        full = path if os.path.isabs(path) else os.path.join(self.workspace, path)
+        safe, resolved = validate_path(full, self.workspace)
+        if not safe:
+            return f"{RED}  ✗ blocked delete: {path}{RST}"
+        print(f"  {RED}Delete '{path}'?{RST} {DIM}[y/N]{RST} ", end="")
+        if input().strip().lower() == "y":
+            self.undo.backup(resolved)
+            return f"{GRN}  ✓{RST} {WB}{self.fm.delete(path)}{RST}"
+        return f"{DIM}  [cancelled]{RST}"
+
+    # ── Help ─────────────────────────────────────────────────────────────────────
+    def _help(self) -> str:
+        return f"""
+{OR}  ┌{'─'*52}┐{RST}
+{OR}  │{RST}  {WB}!model  /model{RST}      {DIM}browse providers → models   {OR}│{RST}
+{OR}  │{RST}  {WB}!model search <q>{RST}   {DIM}search OpenRouter catalog  {OR}│{RST}
+{OR}  │{RST}  {WB}!fusion <on|off|auto>{RST} {DIM}planner+executor agents   {OR}│{RST}
+{OR}  │{RST}  {WB}!fusion status{RST}      {DIM}show plan tree              {OR}│{RST}
+{OR}  │{RST}  {WB}!agentic <on|off>{RST}   {DIM}iterative observe→fix loop  {OR}│{RST}
+{OR}  │{RST}  {WB}!file [n|path]{RST}      {DIM}set active file/folder      {OR}│{RST}
+{OR}  │{RST}  {WB}!default <n>{RST}        {DIM}set + save default model    {OR}│{RST}
+{OR}  │{RST}  {WB}!status /status{RST}     {DIM}model · git · cost · files  {OR}│{RST}
+{OR}  │{RST}  {WB}!cost{RST}               {DIM}token usage + cost          {OR}│{RST}
+{OR}  │{RST}  {WB}!git{RST}                {DIM}git branch + diff           {OR}│{RST}
+{OR}  │{RST}  {WB}!test [target]{RST}      {DIM}run all or specific tests   {OR}│{RST}
+{OR}  │{RST}  {WB}!analyse [path]{RST}     {DIM}AI bug analysis             {OR}│{RST}
+{OR}  │{RST}  {WB}!lint [path]{RST}        {DIM}lint files                  {OR}│{RST}
+{OR}  │{RST}  {WB}!log [file]{RST}         {DIM}tail log files              {OR}│{RST}
+{OR}  │{RST}  {WB}!search <term>{RST}      {DIM}grep across workspace       {OR}│{RST}
+{OR}  │{RST}  {WB}!undo{RST}               {DIM}revert last AI patches      {OR}│{RST}
+{OR}  │{RST}  {WB}!instructions{RST}       {DIM}view/edit MOON.md prefs     {OR}│{RST}
+{OR}  │{RST}  {WB}!autorun true/false{RST} {DIM}toggle command autorun      {OR}│{RST}
+{OR}  │{RST}  {WB}!security [mode]{RST}    {DIM}view/set low·medium·high    {OR}│{RST}
+{OR}  │{RST}  {WB}!searchmode true/false{RST} {DIM}toggle URL/repo reading {OR}│{RST}
+{OR}  │{RST}  {WB}!websearch true/false{RST} {DIM}model-driven live search  {OR}│{RST}
+{OR}  │{RST}  {WB}!tree  /tree{RST}        {DIM}project file tree           {OR}│{RST}
+{OR}  │{RST}  {WB}!read <file>{RST}        {DIM}print file contents         {OR}│{RST}
+{OR}  │{RST}  {WB}!run <cmd>{RST}          {DIM}run shell command           {OR}│{RST}
+{OR}  │{RST}  {WB}!delete <file>{RST}      {DIM}delete with confirmation    {OR}│{RST}
+{OR}  │{RST}  {WB}!mkdir <dir>{RST}        {DIM}create directory            {OR}│{RST}
+{OR}  │{RST}  {WB}!sync [path]{RST}        {DIM}replace ~/moon from sdcard  {OR}│{RST}
+{OR}  │{RST}  {WB}!clear  /clear{RST}      {DIM}clear history               {OR}│{RST}
+{OR}  │{RST}  {WB}exit{RST}                {DIM}quit Moon                   {OR}│{RST}
+{OR}{OR}  └{'─'*52}┘{RST}"""

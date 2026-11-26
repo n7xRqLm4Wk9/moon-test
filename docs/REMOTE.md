@@ -1,0 +1,209 @@
+# Remote access (Discord / Telegram / Acode)
+
+Run Moon as a server on your phone and reach it from anywhere. Free —
+no VPS, and a domain is optional (see tunnel modes below).
+
+## How it fits together
+
+```
+Discord bot  ─┐
+Telegram bot ─┼─→ https://your-tunnel-url ─→ cloudflared ─→ Moon API server ─→ Assistant
+Acode plugin ─┘        (public, HTTPS)      (on your phone)   (localhost:8765)
+```
+
+`cloudflared` runs on your phone and opens an outbound connection to
+Cloudflare's edge — nothing needs to be exposed on your router, and it
+works fine behind carrier-grade NAT (mobile data).
+
+## 1. Set up Moon itself
+
+If you haven't already:
+
+```bash
+cd moon
+./install.sh
+```
+
+## 2. Set up remote access
+
+```bash
+./install_remote.sh
+```
+
+This installs `cloudflared`, sets up the API server and tunnel as
+`termux-services` (so they auto-restart if they crash), and wires
+`Termux:Boot` so they come back after a phone reboot. It'll ask you to
+choose a tunnel mode:
+
+- **Quick Tunnel** — instant, free, gives you a random
+  `https://xxxx.trycloudflare.com` URL. The URL changes every restart.
+  Good for testing.
+- **Named Tunnel** — a stable URL on a domain you control, added to
+  Cloudflare (free — you don't need to buy a domain through Cloudflare,
+  just point any domain's nameservers at them). Needed for a Discord/
+  Telegram bot you don't want to reconfigure constantly.
+
+## 3. Two things Android will fight you on
+
+- **Battery optimization** — Settings → Apps → Termux → Battery →
+  Unrestricted. Without this, Android kills the background process
+  within a few hours of the screen being off.
+- **Termux:Boot** — a separate app (same developer, F-Droid/Play Store).
+  Install it and open it once, so Android registers its boot receiver —
+  otherwise services won't restart after a reboot even though the boot
+  script is in place.
+
+## 4. Find your secret and URL
+
+```bash
+cat config/api_secret.txt
+sv status cloudflared   # or check the tunnel log for the URL:
+tail -f $PREFIX/var/log/sv/cloudflared/current
+```
+
+Every request needs `Authorization: Bearer <secret>` — treat it like a
+password. Anyone with the URL *and* the secret has full shell/file
+access to your phone through Moon.
+
+## 5. Talk to it directly (sanity check)
+
+```bash
+curl -s http://localhost:8765/health
+
+curl -s https://your-tunnel-url/chat \
+  -H "Authorization: Bearer $(cat config/api_secret.txt)" \
+  -H "Content-Type: application/json" \
+  -d '{"message": "what files are in this project?", "session_id": "test"}'
+```
+
+`session_id` keeps conversations independent — give Discord, Telegram,
+and Acode each their own (e.g. `discord-<channel-id>`,
+`telegram-<chat-id>`, `acode`) so they don't share history or `!scope`.
+
+## 6. Wiring up clients
+
+The API is deliberately minimal so any client just needs to POST JSON:
+
+```
+POST /chat
+Authorization: Bearer <secret>
+Content-Type: application/json
+
+{"message": "...", "session_id": "..."}
+→ {"response": "...", "session_id": "..."}
+```
+
+- **Telegram** — `telegram_bot.py` is built and ready. Stdlib only (long-
+  polls Telegram's Bot API, no webhook or public URL needed for the bot
+  itself — it talks to `api_server.py` over `localhost`). Needs
+  `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `config/api_key.env`
+  (see @BotFather / @userinfobot). Locked to that one chat ID — messages
+  from anyone else are logged and silently ignored, since this grants
+  the same full remote control as the API itself.
+
+  Run it directly to test:
+  ```bash
+  python3 telegram_bot.py
+  ```
+  Or, if `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` were already in
+  `config/api_key.env` when you ran `./install_remote.sh`, it's already
+  set up as a persistent `telegram-bot` service (auto-restart, survives
+  reboot, same as the others). If you added the token *after* running
+  the installer, just run `./install_remote.sh` again — it detects the
+  token and sets the service up without re-asking anything else.
+
+- **Discord** — not built yet. Same shape as the Telegram bot (a small
+  script using `discord.py`, forwarding `message.content` to `/chat`
+  with `session_id = str(message.channel.id)`) — ask Moon (or Claude) to
+  build it whenever you're ready.
+- **Acode** — not built yet. A JS plugin panel that POSTs the active
+  file's context or a typed message to `/chat`.
+
+## 7. Downtime notifications
+
+`install_remote.sh` offers **local crash detection**: a `moon-watchdog`
+service that polls `moon-api`'s `/health` and whether `cloudflared` is
+running, and fires an Android notification the moment either one goes
+down (or recovers) — needs `termux-api` (package) *and* the separate
+Termux:API app (F-Droid/Play Store, install + open once).
+
+**This has one real blind spot**: it runs inside Termux, so if Android
+kills the *entire* Termux app — not just one service under it — the
+watchdog dies at the same moment and can't report anything. That's
+actually the more likely failure mode over time (a phone asleep for a
+day, a low-memory kill, an OS update), so local-only monitoring will
+eventually miss a real outage.
+
+### External watchdog (catches that case too)
+
+`worker/` is a Cloudflare Worker that checks your server from *outside*
+your phone every 5 minutes, and messages you on Telegram if it stops
+responding — only on a state change (up→down, down→up), not every check.
+
+**Deploy it** (needs Node + npm somewhere — your phone in Termux works
+fine, or any other machine):
+
+```bash
+cd worker
+npm install -g wrangler   # one-time, if you don't have it
+wrangler login             # opens a browser to authorize
+wrangler deploy            # creates the KV namespace + deploys
+```
+
+`wrangler deploy` prints the Worker's URL
+(`https://moon-watchdog.<your-subdomain>.workers.dev`) and, on this
+first run, creates the KV namespace and writes its `id` back into
+`wrangler.toml` automatically — don't hand-edit that id.
+
+**Set the three secrets** it needs (never go in `wrangler.toml`, stored
+encrypted by Cloudflare):
+
+```bash
+wrangler secret put REGISTER_SECRET      # any random string — openssl rand -hex 24
+wrangler secret put TELEGRAM_BOT_TOKEN   # from @BotFather
+wrangler secret put TELEGRAM_CHAT_ID     # from @userinfobot
+```
+
+**Tell your phone about it** — add these two lines to
+`config/api_key.env` (same file your OpenRouter key lives in;
+`REGISTER_SECRET` here must be the *exact same string* you just gave
+`wrangler secret put`):
+
+```bash
+MOON_WATCHDOG_WORKER_URL="https://moon-watchdog.your-subdomain.workers.dev"
+MOON_WATCHDOG_REGISTER_SECRET="the_same_random_string"
+```
+
+That's it — no restart needed. `termux/watchdog.sh` (already running as
+the `moon-watchdog` service) picks up both values on its next poll cycle
+and starts registering your tunnel's current URL automatically. If
+you're on **Named Tunnel**, the URL never changes, so registration just
+happens once and stays quiet after that; **Quick Tunnel** users will see
+it re-register every time `cloudflared` restarts with a new URL.
+
+Sanity check it worked:
+
+```bash
+curl https://moon-watchdog.your-subdomain.workers.dev/status
+# {"target_url":"https://your-current-tunnel-url","last_state":"up"}
+```
+
+## Security notes
+
+- **`!security high` won't work here, on purpose** — it requires typing
+  y/n for every command, which only makes sense in an interactive
+  terminal. The server refuses to start in high mode rather than hang
+  requests forever. It also force-enables `!autorun` at startup, since
+  there's no human on the other end of an HTTP request either — this
+  applies to every session the process serves, not just one.
+- Since command-level confirmation isn't available, **the workspace
+  itself is your safety boundary**: `medium` mode restricts file operations
+  and the paths named in commands to `/sdcard/moon-prj` (a best-effort
+  check — a script the AI writes and runs is not contained, so treat the
+  API secret like a shell password), or pass `--workspace /path/to/one/project` to
+  `api_server.py` to pin exactly which folder is exposed, full stop.
+- The server binds to `127.0.0.1` only — it is *not* directly reachable
+  without the tunnel. `cloudflared` is the only thing that can reach it
+  from outside your phone.
+- Rotate the secret any time by deleting `config/api_secret.txt` and
+  restarting the server (a fresh one is generated automatically).

@@ -1,0 +1,217 @@
+# Moon
+
+A terminal AI coding assistant for Termux on Android. Chat in plain
+English — Moon reads and writes files, runs commands, runs tests, lints
+code, and fixes its own mistakes in a loop, all from a single REPL.
+
+```
+  ┌──────────────────────────┐
+  │ Moon  ·  AI Terminal IDE │
+  │ powered by OpenRouter    │
+  └──────────────────────────┘
+```
+
+## Features
+
+- **Natural-language file edits** — "add a login form to App.jsx", "fix the
+  off-by-one in pagination.py"
+- **Runs and fixes its own output** — writes a file, runs it, feeds errors
+  back to the model, retries in a loop
+- **Gradle & Maven aware** — detects a Gradle/Maven project and gives
+  build/dependency commands a much longer timeout (cold builds can take
+  several minutes), instead of killing them early and confusing the model
+  into "fixing" code that was never broken
+- **Live web search** — the model can search the web itself mid-response
+  when it needs current information (`!websearch` — costs a small amount
+  of OpenRouter credit per search; off by default, see below)
+- **Custom instructions** — drop project-specific standing preferences in
+  `MOON.md` (`!instructions edit`) and Moon follows them every turn
+- **Security modes** — `low` (broad filesystem access), `medium` (sandboxed
+  to a dedicated project folder), `high` (sandboxed + every command needs
+  manual approval)
+- **Resilient free-model routing** — if the selected free model has gone
+  stale/unrouted on OpenRouter, Moon automatically retries on a different
+  free model instead of just failing
+- **Built-in test runner, linter, git status/diff, undo, cost tracking**
+- **50+ models** via OpenRouter — free agentic/coding models by default, or
+  bring your own OpenAI/Anthropic/Gemini/custom API key
+
+## Install (Termux or Linux)
+
+Get the Moon folder onto your device (unzip it, or `git clone` your own
+fork) and run the installer **from inside it**:
+
+```bash
+cd moon
+./install.sh
+```
+
+This runs Moon in place — it doesn't download anything or move the
+folder. It will:
+
+- install Python if it's missing (stdlib only — no pip packages required)
+- on Termux, request shared-storage access if you haven't granted it yet
+  (`termux-setup-storage`) — without this, your projects end up hidden
+  inside Termux's private app folder instead of somewhere normal
+- ask for your OpenRouter API key (or you can skip and run `moon setup`
+  later — free models work without payment; get a key at
+  [openrouter.ai/keys](https://openrouter.ai/keys))
+- add the `moon` and `runm` aliases to your shell config (`moon` starts
+  the CLI, `runm` runs the API server directly — see Remote access below)
+
+Then restart your terminal (or `source ~/.bashrc`) and run:
+
+```bash
+moon
+```
+
+If anything looks off, `moon doctor` checks your API key, connection,
+and that all core files are present, and tells you what to fix.
+
+### Moved or re-installing?
+
+Just re-run `./install.sh` from the new location — it re-points the
+`moon`/`runm` aliases, nothing else needs to change.
+
+## Usage
+
+Just type what you want:
+
+```
+> add a function to utils.py that validates email addresses
+> fix the failing test in test_auth.py
+> explain how the context engine works
+```
+
+### Commands
+
+| Command | Description |
+|---|---|
+| `!model` | Switch the active model |
+| `!default <n>` | Set and save a default model |
+| `!status` | Model, security mode, branch, file count, cost |
+| `!cost` | Token/cost summary for this session |
+| `!git` | Branch, status, diff, recent commits |
+| `!tree` | Project file tree |
+| `!read <file>` | Read a file |
+| `!run <cmd>` | Run a shell command |
+| `!delete <file>` | Delete a file (with confirmation) |
+| `!mkdir <dir>` | Create a directory |
+| `!test [target]` | Run all tests, or a specific test (pytest, npm, Gradle, Maven) |
+| `!analyse [path]` / `!lint [path]` | AI-driven bug analysis / linting |
+| `!log [file]` | Tail a log file |
+| `!search <term>` | Search the workspace for text |
+| `!sync [path]` | Replace `~/moon` code from another folder (e.g. `/sdcard/moon`). Keeps your API key, secret, session DB, `workspace/`, `moon-prj/` and `.git`; backs up to `~/moon.bak` first |
+| `!undo` | Revert the last AI-made changes |
+| `!instructions [edit\|clear]` | View/edit/remove `MOON.md` project instructions |
+| `!agentic true/false` | Toggle the multi-step fix-it-yourself loop |
+| `!autorun true/false` | Toggle whether AI shell commands run automatically |
+| `!searchmode true/false` | Toggle automatic URL/GitHub-file fetching (free) |
+| `!websearch true/false` | Toggle model-driven live web search (**costs credits**) |
+| `!fusion <on\|off\|auto\|planner <k>\|executor <k>\|status>` | Multi-model planner/executor mode |
+| `!security [low\|medium\|high]` | View or change the security mode |
+| `!clear` | Clear conversation history |
+
+`/`-prefixed aliases (`/model`, `/tree`, `/status`, etc.) work the same way.
+
+## Remote access (Discord / Telegram / Acode)
+
+Run Moon as a server on your phone (free, no VPS) and reach it from a
+Discord bot, Telegram bot, the Acode plugin, or anywhere else that can
+make an HTTPS request:
+
+```bash
+./install_remote.sh
+```
+
+Sets up `api_server.py` and a Cloudflare Tunnel as persistent
+`termux-services`, so they auto-restart and survive a reboot, plus an
+optional watchdog that notifies you if either one goes down (and a
+second, off-phone watchdog in `worker/` for the case the on-phone one
+can't catch — Android killing Termux entirely). `telegram_bot.py` is
+built and ready — add a bot token to `config/api_key.env` and it's
+wired up automatically. Full walkthrough, including the two Android
+settings you have to change by hand:
+**[docs/REMOTE.md](docs/REMOTE.md)**.
+
+## Custom instructions (MOON.md)
+
+Drop a `MOON.md` file in your project root with standing preferences —
+Moon reads it fresh every turn and follows it, e.g.:
+
+```markdown
+# Instructions for Moon
+- Use 4-space indentation, never tabs
+- This is a Flask project; keep routes in app/routes/
+- Never touch the migrations/ folder
+```
+
+`!instructions` shows the current file, `!instructions edit` opens it in
+`$EDITOR` (creating it from a template if it doesn't exist yet), and
+`!instructions clear` removes it.
+
+## Security modes
+
+Run `!security` to see your current mode, or `!security <mode>` to switch
+(restart Moon to apply):
+
+- **low** — full access to the workspace, your home directory, `/sdcard`,
+  and `/storage`. System directories (`/proc`, `/etc`, `/bin`, etc.) are
+  always blocked.
+- **medium** — sandboxed to `/sdcard/moon-prj` (created automatically, needs
+  `termux-setup-storage` — the installer handles this for you).
+  Commands follow `!autorun`.
+- **high** — same sandbox as medium, but every AI-issued command requires
+  your manual y/n approval, regardless of `!autorun`.
+
+> **What the command check does and doesn't do.** Before an AI-issued command
+> runs, Moon parses it and resolves every path it names (`~`, `$HOME`, globs,
+> `..`, symlinks, redirects, `sed`/`awk` file writes, `sh -c "…"`). In
+> medium/high, anything outside the workspace is refused, as are constructs
+> that can't be checked in advance (`$(…)`, backticks, `eval`, piping into
+> `sh`). This catches mistakes and obvious tricks — it is **not** a sandbox:
+> a script the AI writes and then runs (`python app.py`) can do anything Termux
+> can. For untrusted input, use `high` mode and read each command.
+
+## Search & web access
+
+Two separate things, both off unless noted:
+
+- **`!searchmode`** (on by default, free) — when you paste a URL,
+  including a `github.com/.../blob/...` link, Moon fetches the raw
+  content and includes it as context.
+- **`!websearch`** (off by default, **costs OpenRouter credits**) — lets
+  the model decide for itself, mid-response, whether it needs to search
+  the web and run the search — no URL needed. This uses OpenRouter's
+  server-side web search tool, billed per search the model actually runs
+  (typically a fraction of a cent to a couple of cents), separate from
+  token costs and not covered by `:free` models. Turning it on shows the
+  cost disclosure again as a reminder. Requires a tool-calling-capable
+  model (tagged `tools` in `!model`).
+
+## Free model resilience
+
+OpenRouter's free-tier lineup changes week to week as providers rotate
+capacity. If your active model has gone stale, Moon automatically
+retries on a different free model and switches to it for the rest of
+the session — you'll see a one-line note when that happens instead of
+a raw error.
+
+## API keys
+
+Moon reads keys from environment variables, falling back to
+`config/api_key.env` (copy `config/api_key.env.example` and fill it in,
+or just run `moon setup`). Exported env vars (e.g. in `~/.bashrc`) take
+priority.
+
+| Variable | Used for |
+|---|---|
+| `OPENROUTER_API_KEY` | OpenRouter models (default — most models in `!model`) |
+| `OPENAI_API_KEY` | Direct OpenAI models |
+| `ANTHROPIC_API_KEY` | Direct Anthropic models |
+| `GEMINI_API_KEY` | Direct Gemini models |
+| `API_CUSTOM` + `API_CUSTOM_KEY` | Any OpenAI-compatible custom endpoint |
+
+## License
+
+MIT
