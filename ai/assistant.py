@@ -5,7 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from ai.native_tools import (openai_tools, parse_arguments,  # noqa: F401
                              supports_native_tools)
-from ai.openrouter_client import (call_openrouter, search_models, test_connection,  # noqa: F401
+from ai.openrouter_client import (call_openrouter, clear_reply_meta, reply_meta,  # noqa: F401
+                                  search_models, test_connection,
                                   NativeResult, StreamInterrupted, ToolsUnsupported)
 from ai.router import (get_active_model, get_active_label, set_model, set_default_model,
                        show_model_menu, register_search_results, format_search_results, MODELS,
@@ -24,6 +25,7 @@ from core.web_fetch import build_url_context, extract_urls
 from core.session_store import SessionStore
 from core.sanitize import sanitize_file_content, untrusted_block
 from core.cmd_guard import check_command
+from core.reply_parser import count_code_lines, parse_writes
 from core.remote_policy import check_remote_command
 from core.sync import sync_tree, backup_tree, install_dir, SyncError
 from core.change_logger import ChangeLogger, recent as recent_changes
@@ -77,99 +79,6 @@ def compact_for_history(text: str) -> str:
         return f'```{lang}\n[code omitted: {lines} lines]\n```'
 
     return _CODE_FENCE_RE.sub(_fence, text)
-
-
-# ── Code that slipped into chat instead of a write_file/diff tag ───────────────
-# Models sometimes ignore the tag grammar and paste code as chat text. Save
-# it to a file instead of dumping it into the conversation.
-_CODE_FENCE_ANY_RE = re.compile(r"```([^\n`]*)\n(.*?)(?:```|$)", re.DOTALL)
-_LANG_ALIASES = {"python": "py", "c++": "cpp", "javascript": "js",
-                 "typescript": "ts", "shell": "sh", "bash": "sh", "yaml": "yml"}
-_CODE_START_RE = re.compile(
-    r"^(?:def\s|class\s|async\s+def\s|import\s|from\s+[\w.]+\s+import\s|"
-    r"function\s|const\s|let\s|var\s|export\s|public\s|private\s|static\s|"
-    r"fn\s|func\s|package\s|#include\b|using\s|@[\w.]+)"
-)
-_CODE_CONT_RE = re.compile(
-    r"^(?:return\b|if\b|for\b|while\b|else\b|elif\b|try\b|except\b|finally\b|"
-    r"with\b|raise\b|pass\b|break\b|continue\b|yield\b|await\b|"
-    r"print\s*\(|console\.|#|//|/\*|\*|@|def\s|class\s|function\s|"
-    r"const\s|let\s|var\s|export\s|public\s|private\s|static\s|fn\s|func\s|"
-    r"\}\s*;?\s*$|\]\s*;?\s*$|\)\s*;?\s*$)"
-)
-_INDENTED_CODE_RE = re.compile(r"(?:^(?: {4}|\t)[^\n]*\n?){2,}", re.MULTILINE)
-
-
-def _guess_code_lang(code: str) -> str:
-    first = code.lstrip().splitlines()[0] if code.strip() else ""
-    if re.match(r"^(?:def |class |async def |import |from [\w.]+ import |@|print\s*\()", first):
-        return "py"
-    if re.match(r"^(?:function |const |let |var |export |import .* from )", first):
-        return "js"
-    if first.startswith("#include"):
-        return "cpp"
-    if first.startswith("func "):
-        return "go"
-    if first.startswith("fn "):
-        return "rs"
-    return "txt"
-
-
-def extract_code_blocks(text: str) -> tuple[str, list[tuple[str, str]]]:
-    """Remove code pasted as chat text and return it as (lang, code) blocks.
-
-    Handles fenced blocks with any info string (including unclosed ones),
-    bare top-level code starting with a def/import/class-style line, and
-    standalone indented blocks. Ordinary prose is left untouched.
-    """
-    blocks: list[tuple[str, str]] = []
-
-    def add(lang: str, code: str) -> str:
-        code = code.rstrip()
-        if code.strip():
-            blocks.append((lang or _guess_code_lang(code), code))
-        return ""
-
-    def fence(m: re.Match) -> str:
-        info = m.group(1).strip()
-        lang = info.split()[0].lower() if info else ""
-        return add(_LANG_ALIASES.get(lang, lang), m.group(2))
-
-    text = _CODE_FENCE_ANY_RE.sub(fence, text)
-
-    lines = text.splitlines(keepends=True)
-    out: list[str] = []
-    i = 0
-    while i < len(lines):
-        first = lines[i].strip()
-        if _CODE_START_RE.match(first):
-            block = [lines[i]]
-            j = i + 1
-            while j < len(lines):
-                nxt = lines[j].strip()
-                if not nxt:
-                    block.append(lines[j])
-                    j += 1
-                    continue
-                if (lines[j].startswith((" ", "\t"))
-                        or _CODE_START_RE.match(nxt) or _CODE_CONT_RE.match(nxt)):
-                    block.append(lines[j])
-                    j += 1
-                else:
-                    break
-            while block and not block[-1].strip():
-                block.pop()
-            if len(block) >= 2 or re.match(r"^(?:import |from \w+ import |#include\b|using )", first):
-                add("", "".join(block))
-                out.append("\n")
-                i = j
-                continue
-        out.append(lines[i])
-        i += 1
-    text = "".join(out)
-
-    text = _INDENTED_CODE_RE.sub(lambda m: add("txt", m.group(0)), text)
-    return re.sub(r"\n{3,}", "\n\n", text), blocks
 
 
 # ── Safety config ──────────────────────────────────────────────────────────────
@@ -300,10 +209,11 @@ CONTEXT EFFICIENCY:
   truncate with "# ... rest of file ..." or similar placeholders.
 - If you need to make a small change to a large file, prefer a diff
   block over rewriting the entire file.
-- Never output raw markdown code blocks (```language) unless it's a
-  diff block. Never paste code as chat text either. If you do, Moon saves
-  it to output.N.ext and removes it from the reply — so use write_file or
-  a diff with a real path instead.
+- Never output raw markdown code blocks or paste code as chat text.
+  Every file must be written with a <write_file path="real/name.ext"> tag
+  and a closing </write_file> tag. Code that is only in chat is NOT saved
+  and the turn fails; anonymous output.N files are never created.
+  For big files, emit the complete file in one tag — do not truncate.
 
 RESPONSE FORMAT — always follow this structure:
 PLAN:
@@ -316,7 +226,8 @@ STRICT OUTPUT RULES:
 - PLAN is text only — never put tags or commands inside PLAN.
 - Output EVERY file in full. NEVER truncate. NEVER use placeholders.
 - NEVER output raw markdown code blocks or bare code in chat (except diff
-  blocks). Code pasted in chat is auto-saved to output.N.ext, not shown.
+  blocks). Code that is only in chat is NOT saved: the turn fails and
+  Moon asks you to save it with write_file tags and real file names.
 
 If the user's message includes [url: ...] blocks, that is the raw fetched
 content of a URL they pasted (GitHub blob links are auto-converted to raw
@@ -790,6 +701,7 @@ class Assistant:
         if self.config.tools_mode not in ("auto", "on", "off"):
             self.config.tools_mode = "auto"
         self._tools_unsupported: set[str] = set()  # per session, not persisted
+        self._last_reply_meta: dict = {}
         if mode == "high":
             self.config.autorun = False
         # Set by api_server for remote sessions. Local CLI leaves both at
@@ -1326,6 +1238,22 @@ class Assistant:
             finally:
                 self.thinking.stop()
 
+        if not used_fusion and intent in ("generate", "patch"):
+            if self._is_truncated(raw):
+                self.thinking.start()
+                try:
+                    stitched = self._stitch_truncated(raw, msgs)
+                finally:
+                    self.thinking.stop()
+                if stitched is None:
+                    return (f"{RED}  ✗ model reply was truncated mid-file after 3 tries — "
+                            f"nothing was saved. Try again with a smaller request.{RST}")
+                raw = stitched
+            raw = self._ensure_saved(raw, msgs)
+            if raw is None:
+                return (f"{RED}  ✗ the model produced code but no named files — "
+                        f"nothing was saved. Ask it to use write_file tags.{RST}")
+
         self.tracker.track(msgs, raw)
         self.history.append({"role": "user",     "content": user_input})
         self.history.append({"role": "assistant", "content": compact_for_history(raw)})
@@ -1336,7 +1264,7 @@ class Assistant:
         if self.config.agentic and intent in ("generate", "patch", "test", "debug"):
             result = self._agentic_loop(raw, msgs, intent)
         else:
-            result, _ = self._process(raw)
+            result, _ = self._process(raw, receipt=intent in ("generate", "patch"))
             if intent in ("generate","patch","test","debug"):
                 result = self._tool_loop(result)
 
@@ -1515,6 +1443,61 @@ class Assistant:
                 return None
         return (result.content or "") + "\n[tool turn limit reached]"
 
+    # ── Reply completeness ───────────────────────────────────────────────────────
+    def _existing_content(self, path: str) -> str | None:
+        safe, resolved = self._tool_path(path)
+        if not safe or not os.path.exists(resolved):
+            return None
+        try:
+            return self.fm.read(os.path.relpath(resolved, self.workspace))
+        except OSError:
+            return None
+
+    def _unclosed_write(self, reply: str) -> bool:
+        return parse_writes(reply, self._existing_content)[2]
+
+    def _is_truncated(self, reply: str) -> bool:
+        reason = str(self._last_reply_meta.get("finish_reason")
+                     or self._last_reply_meta.get("stop_reason") or "").lower()
+        return reason == "length" and self._unclosed_write(reply)
+
+    def _stitch_truncated(self, reply: str, msgs: list) -> str | None:
+        """Finish a cut-off write_file tag with up to three continuations."""
+        for _ in range(3):
+            if not self._is_truncated(reply):
+                return reply
+            followup = list(msgs) + [
+                {"role": "assistant", "content": reply},
+                {"role": "user", "content": (
+                    "Your last reply was cut off mid-file. Continue from the exact "
+                    "point where you stopped. Output ONLY the remaining file content "
+                    "and the closing tag, with no explanation and no repeated lines.")},
+            ]
+            extra = self._call(followup, max_tokens=16000)
+            extra = re.sub(r'^\s*```[^\n]*\n', '', extra)
+            extra = re.sub(r'\n?\s*```\s*$', '', extra)
+            reply = reply + extra
+        if self._unclosed_write(reply):
+            return None
+        return reply
+
+    def _ensure_saved(self, reply: str, msgs: list) -> str | None:
+        """Code in chat is not success: ask once to save it with real names."""
+        writes, _, unclosed = parse_writes(reply, self._existing_content)
+        if unclosed or writes or count_code_lines(reply) < 6:
+            return reply
+        followup = list(msgs) + [
+            {"role": "assistant", "content": reply},
+            {"role": "user", "content": (
+                "That code was not saved. Save it with write_file tags and real "
+                "file names. Output only the write_file tags, no prose.")},
+        ]
+        retry = self._call(followup, max_tokens=16000)
+        saved, _, still_unclosed = parse_writes(retry, self._existing_content)
+        if saved and not still_unclosed:
+            return retry
+        return None
+
     # ── Model call (single choke point) ──────────────────────────────────────────
     def _call(self, msgs: list, max_tokens: int = 16000) -> str:
         """Every direct call to the model goes through here. Two things
@@ -1526,10 +1509,13 @@ class Assistant:
              on AND the active model actually supports tool calling;
              otherwise OpenRouter would just reject the request.
         """
+        clear_reply_meta()
+        self._last_reply_meta = {}
         native_model = self._native_model()
         if native_model:
             native = self._native_tool_loop(msgs, max_tokens, native_model)
             if native is not None:
+                self._last_reply_meta = reply_meta()
                 return native
 
         tools = None
@@ -1546,10 +1532,12 @@ class Assistant:
             content, note = call_resilient(msgs, get_active_model(), max_tokens=max_tokens,
                                            tools=tools, on_chunk=on_chunk)
         except StreamInterrupted as e:
+            self._last_reply_meta = reply_meta()
             # Keep what arrived, but strip half-written tool tags so an
             # interrupted reply never applies a partial file edit.
             return (sanitize_file_content(e.partial)
                     + "\n\n[interrupted — nothing was applied]")
+        self._last_reply_meta = reply_meta()
         if note:
             tool_line("", "Model switched", note, running=False)
             self._log_change("model", f"automatic fallback — {note}")
@@ -1612,7 +1600,8 @@ class Assistant:
             else:
                 tool_line("", f"[{iteration}/{MAX_ITERATIONS}] Fixing errors...", "", running=False)
 
-            result, files_written = self._process(raw)
+            result, files_written = self._process(
+                raw, receipt=intent in ("generate", "patch"))
             if result:
                 all_output.append(result)
 
@@ -1668,7 +1657,7 @@ class Assistant:
         return "\n".join(all_output) if all_output else ""
 
     # ── Response processor ───────────────────────────────────────────────────────
-    def _process(self, response: str) -> tuple[str, list]:
+    def _process(self, response: str, receipt: bool = False) -> tuple[str, list]:
         out, remaining, files_written = [], response, []
 
         # unified diffs
@@ -1690,25 +1679,28 @@ class Assistant:
                     self._log_change("patch", f"patched {fname}", resolved)
         remaining = re.sub(r'```diff\n.*?```', '', remaining, flags=re.DOTALL)
 
-        # write_file — NOW goes through self.fm (FileManager) instead of raw open()
-        for m in re.compile(r'<write_file\s+path=["\']([^"\']+)["\']>\n?(.*?)</write_file>', re.DOTALL).finditer(response):
-            path, content = m.group(1).strip(), m.group(2)
-            safe, resolved = validate_path(path if os.path.isabs(path) else os.path.join(self.root, path), self.root, self.config)
-            if not safe:
-                out.append(f"{RED}  ✗ blocked path (outside working folder): {path}{RST}")
+        # write_file — tolerant named writes only. No anonymous output_N saver.
+        writes, remaining, unclosed = parse_writes(remaining, self._existing_content)
+        saved_lines = []
+        for spec in writes:
+            if not spec.complete:
+                out.append(f"{YL}  ⚠ incomplete write_file tag for {spec.path} — ignored{RST}")
                 continue
-            full = resolved
-            self.undo.backup(full)
-            # Use FileManager for the write instead of raw open()
-            rel_path = os.path.relpath(full, self.workspace)
-            self.fm.write(rel_path, content, silent=True)
-            lines_n = len(content.splitlines())
-            files_written.append((path, lines_n))
-            self._log_change("write", f"wrote {path}", f"{lines_n} lines · {resolved}")
-            out.append(f"{GRN}  ✓{RST} {WB}{path}{RST} {DIM}({lines_n} lines){RST}")
+            safe, resolved = self._tool_path(spec.path)
+            if not safe:
+                out.append(f"{RED}  ✗ blocked path (outside working folder): {spec.path}{RST}")
+                continue
+            self.undo.backup(resolved)
+            rel_path = os.path.relpath(resolved, self.workspace)
+            self.fm.write(rel_path, spec.content, silent=True)
+            lines_n = len(spec.content.splitlines())
+            files_written.append((spec.path, lines_n))
+            saved_lines.append((spec.path, lines_n))
+            out.append(f"{GRN}  ✓{RST} {WB}{spec.path}{RST} "
+                       f"{DIM}({lines_n} lines){RST}")
+            self._log_change("write", f"wrote {spec.path}",
+                             f"{lines_n} lines · {resolved}")
         self.undo.save_manifest()
-        remaining = re.sub(r'<write_file\s+path=["\'][^"\']+["\']>\n?.*?</write_file>', '', remaining, flags=re.DOTALL)
-
         # run_cmd — autorun check + path validation
         for m in re.compile(r'<run_cmd>\n?(.*?)</run_cmd>', re.DOTALL).finditer(response):
             cmd = m.group(1).strip()
@@ -1751,40 +1743,21 @@ class Assistant:
                 self._log_change("delete", f"deleted {path}", resolved)
         remaining = re.sub(r'<delete_file[^>]+/?>', '', remaining)
 
-        # Code pasted into chat (fenced or bare) → save to a file, never
-        # echo it back into the conversation.
-        remaining, code_blocks = extract_code_blocks(remaining)
-        ext_map = {"python":"py","py":"py","javascript":"js","js":"js",
-                   "typescript":"ts","ts":"ts","jsx":"jsx","tsx":"tsx",
-                   "html":"html","css":"css","bash":"sh","sh":"sh","shell":"sh",
-                   "java":"java","go":"go","rust":"rs","rs":"rs","cpp":"cpp",
-                   "c":"c","json":"json","yaml":"yml","yml":"yml","sql":"sql",
-                   "ruby":"rb","php":"php","swift":"swift","kotlin":"kt"}
-        fc = 0
-        for lang, code in code_blocks:
-            fc += 1
-            ext = ext_map.get(lang, lang if re.fullmatch(r"\w{1,8}", lang) else "txt")
-            fname = f"output.{ext}" if fc == 1 else f"output_{fc}.{ext}"
-            full = os.path.join(self.root, fname)
-            safe, resolved = validate_path(full, self.root, self.config)
-            if not safe:
-                out.append(f"{RED}  ✗ blocked path (outside active folder): {fname}{RST}")
-                continue
-            self.undo.backup(resolved)
-            rel_path = os.path.relpath(resolved, self.workspace)
-            self.fm.write(rel_path, code, silent=True)
-            lines = len(code.splitlines())
-            files_written.append((fname, lines))
-            self._log_change("write", f"saved pasted code → {fname}", f"{lines} lines · {resolved}")
-            out.append(f"{GRN}  ✓{RST} {WB}{fname}{RST} "
-                       f"{DIM}(code from chat saved · {lines} lines){RST}")
+        if receipt:
+            if saved_lines:
+                out.append(f"{GRN}  saved {', '.join(f'{p} ({n} lines)' for p, n in saved_lines)}{RST}")
+            else:
+                out.append(f"{DIM}  nothing was saved{RST}")
+        elif len(files_written) > 1:
+            out.append(f"\n{W}  ▸ {len(files_written)} files · "
+                       f"{sum(l for _, l in files_written)} lines total{RST}")
 
-        if len(files_written) > 1:
-            out.append(f"\n{W}  ▸ {len(files_written)} files · {sum(l for _,l in files_written)} lines total{RST}")
-
-        # leftover prose — strip markdown formatting
+        # leftover prose — never dump code that was not saved into chat.
         leftover = re.sub(r'<[^>]+>', '', remaining).strip()
-        if leftover:
+        code_lines = count_code_lines(leftover)
+        if receipt and not saved_lines and code_lines >= 6:
+            out.append(f"{RED}  ✗ nothing was saved — code appeared only in the reply{RST}")
+        elif leftover:
             out.append(f"{WB}{clean_markdown(leftover)}{RST}")
 
         return "\n".join(out) if out else "", files_written

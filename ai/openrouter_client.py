@@ -16,6 +16,10 @@ def reply_meta() -> dict:
     return dict(getattr(_LOCAL, "reply", {}))
 
 
+def clear_reply_meta() -> None:
+    _LOCAL.reply = {}
+
+
 def _note_reply(**meta):
     _LOCAL.reply = meta
     try:
