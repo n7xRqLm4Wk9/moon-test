@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ai.openrouter_client import (StreamInterrupted, _request_timeout,  # noqa: E402
-                                  call_openrouter)
+                                  call_openrouter, reply_meta)
 
 
 def _stream_line(text):
@@ -126,6 +126,25 @@ class TestTimeoutAndStreaming(unittest.TestCase):
         self.assertEqual(out, "Hello")
         self.assertEqual(seen, ["Hel", "lo"])
         self.assertTrue(captured["body"]["stream"])
+
+    def test_raw_receipt_records_finish_reason_and_usage(self):
+        import tempfile
+        payload = {"choices": [{"message": {"content": "hi"},
+                                "finish_reason": "length"}],
+                   "usage": {"prompt_tokens": 4, "completion_tokens": 2}}
+        with tempfile.TemporaryDirectory() as d, \
+             patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-x",
+                                     "MOON_RAW_LOG_DIR": d}), \
+             patch("ai.openrouter_client.urllib.request.urlopen",
+                   lambda req, timeout=None: _FakeResponse(payload)):
+            out = call_openrouter([{"role": "user", "content": "hi"}],
+                                  "z-ai/glm-4.5-air:free", retries=1)
+            meta = reply_meta()
+            files = [os.path.join(d, f) for f in os.listdir(d)]
+        self.assertEqual(out, "hi")
+        self.assertEqual(meta["finish_reason"], "length")
+        self.assertEqual(meta["usage"]["completion_tokens"], 2)
+        self.assertEqual(len(files), 1)
 
     def test_ctrl_c_keeps_partial_output(self):
         class Interrupting:

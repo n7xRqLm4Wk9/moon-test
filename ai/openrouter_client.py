@@ -2,10 +2,26 @@
 API Client — routes to OpenRouter, OpenAI, Anthropic, Gemini, or Custom endpoint.
 """
 from __future__ import annotations  # PEP 604 annotations stay strings on 3.8
-import os, json, time, urllib.request, urllib.error, urllib.parse
+import os, json, threading, time, urllib.request, urllib.error, urllib.parse
 from dataclasses import dataclass
 
 from ai.native_tools import as_anthropic_tools
+from core.raw_response_logger import log_reply
+
+_LOCAL = threading.local()
+
+
+def reply_meta() -> dict:
+    """Metadata of the last reply on this thread (safe across API sessions)."""
+    return dict(getattr(_LOCAL, "reply", {}))
+
+
+def _note_reply(**meta):
+    _LOCAL.reply = meta
+    try:
+        log_reply(**meta)
+    except Exception:
+        pass
 
 CODING_SYSTEM_PROMPT = ""  # kept for imports
 
@@ -314,8 +330,12 @@ def _request_timeout() -> int:
         return 600
 
 
-def _read_sse(resp, on_chunk) -> str:
-    """Collect OpenAI-style `data: {...}` frames into one reply."""
+def _read_sse(resp, on_chunk, meta: dict | None = None) -> str:
+    """Collect OpenAI-style `data: {...}` frames into one reply.
+
+    Chunks are joined verbatim — boundaries inside tags or fences never
+    affect parsing. Any finish_reason/usage sent in the frames is recorded.
+    """
     parts: list[str] = []
     try:
         for raw_line in resp:
@@ -329,6 +349,12 @@ def _read_sse(resp, on_chunk) -> str:
                 frame = json.loads(data)
             except ValueError:
                 continue
+            if meta is not None:
+                if frame.get("usage"):
+                    meta["usage"] = frame["usage"]
+                choices = frame.get("choices") or []
+                if choices and choices[0].get("finish_reason"):
+                    meta["finish_reason"] = choices[0]["finish_reason"]
             delta = (frame.get("choices") or [{}])[0].get("delta") or {}
             chunk = delta.get("content") or ""
             if chunk:
@@ -337,7 +363,10 @@ def _read_sse(resp, on_chunk) -> str:
     except KeyboardInterrupt:
         # Never throw away tokens the person already waited for. The caller
         # turns this into a message without running any tool tags in it.
-        raise StreamInterrupted("".join(parts) + "\n[interrupted — partial output]")
+        text = "".join(parts) + "\n[interrupted — partial output]"
+        if meta is not None:
+            meta["interrupted"] = True
+        raise StreamInterrupted(text)
     return "".join(parts)
 
 
@@ -407,35 +436,58 @@ def call_openrouter(messages: list, model: str,
         del headers["Authorization"]
 
     for attempt in range(1, retries + 1):
+        meta: dict = {}
         try:
             timeout = _request_timeout()      # env may change after imports
             req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 if stream:
-                    return _read_sse(resp, on_chunk).strip()
+                    try:
+                        text = _read_sse(resp, on_chunk, meta).strip()
+                    except StreamInterrupted as exc:
+                        _note_reply(model=model, reply=exc.partial, streamed=True,
+                                    finish_reason=meta.get("finish_reason"),
+                                    stop_reason=meta.get("stop_reason"),
+                                    usage=meta.get("usage"), interrupted=True)
+                        raise
+                    _note_reply(model=model, reply=text, streamed=True,
+                                finish_reason=meta.get("finish_reason"),
+                                stop_reason=meta.get("stop_reason"),
+                                usage=meta.get("usage"))
+                    return text
                 data = json.loads(resp.read().decode("utf-8"))
                 # Anthropic returns differently
                 if provider == "anthropic":
                     blocks = data.get("content") or []
                     text = "".join(b.get("text", "") for b in blocks
                                    if b.get("type") == "text")
+                    meta.update(finish_reason=data.get("stop_reason"),
+                                stop_reason=data.get("stop_reason"),
+                                usage=data.get("usage"))
                     if native:
                         calls = [{
                             "id": b.get("id"),
                             "name": b.get("name"),
                             "arguments": b.get("input") or {},
                         } for b in blocks if b.get("type") == "tool_use"]
+                        _note_reply(model=model, reply=text.strip(), tool_calls=calls, **meta)
                         return NativeResult(text.strip(), calls)
+                    _note_reply(model=model, reply=text.strip(), **meta)
                     return text.strip()
-                msg     = data["choices"][0]["message"]
+                choice = data["choices"][0]
+                msg = choice["message"]
                 content = msg.get("content") or msg.get("reasoning") or ""
+                meta.update(finish_reason=choice.get("finish_reason"),
+                            usage=data.get("usage"))
                 if native:
                     calls = [{
                         "id": tc.get("id"),
                         "name": (tc.get("function") or {}).get("name"),
                         "arguments": (tc.get("function") or {}).get("arguments") or "{}",
                     } for tc in (msg.get("tool_calls") or [])]
+                    _note_reply(model=model, reply=content.strip(), tool_calls=calls, **meta)
                     return NativeResult(content.strip(), calls)
+                _note_reply(model=model, reply=content.strip(), **meta)
                 return content.strip()
 
         except TimeoutError:
