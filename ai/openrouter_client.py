@@ -290,6 +290,16 @@ def call_openrouter(messages: list, model: str,
         "max_tokens":  max_tokens,
         "temperature": temperature,
     }
+    if provider == "anthropic":
+        # Anthropic's /v1/messages rejects role:"system" inside `messages`;
+        # system instructions belong in their own top-level field. Preserve
+        # the caller's list untouched (callers reuse it across retries).
+        system_parts = [m.get("content", "") for m in messages
+                        if isinstance(m, dict) and m.get("role") == "system"]
+        if system_parts:
+            body["system"] = "\n\n".join(str(p) for p in system_parts)
+            body["messages"] = [m for m in messages
+                                if not (isinstance(m, dict) and m.get("role") == "system")]
     # Always max reasoning for models that support it
     if model in REASONING_MODELS and provider == "openrouter":
         body["reasoning"] = {"effort": "high"}
