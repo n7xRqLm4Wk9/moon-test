@@ -19,7 +19,7 @@ from core.web_fetch import build_url_context, extract_urls
 from core.session_store import SessionStore
 from core.sanitize import sanitize_file_content
 from core.cmd_guard import check_command
-from core.sync import sync_tree, backup_tree, SyncError
+from core.sync import sync_tree, backup_tree, install_dir, SyncError
 from core.change_logger import ChangeLogger, recent as recent_changes
 from core.theme import ACCENT, DIM, TEXT as WB, OK as GRN, ERR as RED, WARN as YL, OR, RST
 from config.settings import (
@@ -1743,14 +1743,14 @@ class Assistant:
     # ── Sync ─────────────────────────────────────────────────────────────────────
     def _sync(self, src: str) -> str:
         src = os.path.expanduser(src).rstrip("/") or "/"
-        dst = os.path.join(os.path.expanduser("~"), "moon")
+        dst = install_dir()
         bak = dst + ".bak"
         if not os.path.isdir(src):
             return f"{RED}  not found: {src}{RST}"
         if os.path.exists(dst) and (os.path.realpath(src) == os.path.realpath(dst)
                                     or _within(os.path.realpath(dst), os.path.realpath(src))
                                     or _within(os.path.realpath(src), os.path.realpath(dst))):
-            return f"{RED}  ✗ source and ~/moon overlap — pick a separate folder{RST}"
+            return f"{RED}  ✗ source and the Moon install ({dst}) overlap — pick a separate folder{RST}"
         if not os.path.exists(os.path.join(src, "main.py")):
             return f"{RED}  ✗ {src} doesn't look like a Moon folder (no main.py) — nothing changed{RST}"
         out = [f"{DIM}  sync {src} → {dst}{RST}"]
@@ -2064,7 +2064,7 @@ class Assistant:
                 ("!git", "branch, status, diff"),
             ]),
             ("HOUSEKEEPING", [
-                ("!sync [path]", "replace ~/moon from another folder"),
+                ("!sync [path]", "replace this Moon install from another folder"),
                 ("!clear", "clear conversation history"),
                 ("exit", "quit Moon"),
             ]),

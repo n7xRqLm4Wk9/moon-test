@@ -102,7 +102,7 @@ Just type what you want:
 | `!analyse [path]` / `!lint [path]` | AI-driven bug analysis / linting |
 | `!log [file]` | Tail a log file |
 | `!search <term>` | Search the working folder for text |
-| `!sync [path]` | Replace `~/moon` code from another folder (e.g. `/sdcard/moon`). Keeps your API key, secret, session DB, `workspace/`, `moon-prj/` and `.git`; backs up to `~/moon.bak` first |
+| `!sync [path]` | Replace this Moon install from another folder (e.g. `/sdcard/moon`). Keeps your API key, secret, session DB, `workspace/`, `moon-prj/` and `.git`; backs up to `<install>.bak` first |
 | `!undo` | Revert the last AI-made changes (backups are per project, kept 7 days) |
 | `!changes [n]` | Show the last `n` logged changes (default 10) |
 | `!instructions [edit\|clear]` | View/edit/remove `MOON.md` project instructions |

@@ -32,6 +32,15 @@ IGNORED_DIRS = {"__pycache__"}
 IGNORED_SUFFIXES = (".pyc", ".pyo")
 
 
+def install_dir() -> str:
+    """The folder that holds main.py — i.e. this running Moon install.
+
+    `!sync` must replace the install it is running from, not a hard-coded
+    ~/moon that only exists on the original Termux layout.
+    """
+    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
+
+
 class SyncError(Exception):
     pass
 
