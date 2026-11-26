@@ -1,4 +1,5 @@
 from __future__ import annotations
+import difflib
 import re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
 from dataclasses import dataclass
 from ai.openrouter_client import search_models, test_connection
@@ -717,6 +718,21 @@ def _help_groups():
     ]
 
 
+def _known_commands() -> list[str]:
+    """Command names used for typo suggestions (no arguments, just !word)."""
+    names = set()
+    for _, rows in _help_groups():
+        for cmd, _desc in rows:
+            word = cmd.split()[0].lstrip("!")
+            if word:
+                names.add("!" + word)
+    for bang in SLASH_ALIASES.values():
+        names.add(bang.split()[0])
+    names.update({"!exit", "!quit", "!commands", "!models", "!analyze",
+                  "!activity"})
+    return sorted(names)
+
+
 class Assistant:
     def __init__(self, workspace: str, security_mode: str | None = None, scope: str = "",
                  force_autorun: bool = False):
@@ -1042,7 +1058,7 @@ class Assistant:
         if low.startswith("!model ") or low.startswith("!models "):
             key = user_input.strip().split(None, 1)[1].strip()
             return self._select_model_key(key)
-        if low in ("!help","help","?"):       return self._help()
+        if low in ("!help","help","?","!commands"): return self._help()
         if low in ("!help all","help all"):   return self._help(full=True)
         if low in ("!tree","tree"):           return f"{DIM}{self.scanner.tree()}{RST}"
         if low in ("!clear","clear"):
@@ -1180,6 +1196,17 @@ class Assistant:
         if low.startswith("!sync"):
             parts = user_input.strip().split(None, 1)
             return self._sync(parts[1].strip() if len(parts) > 1 else "/sdcard/moon")
+
+        # A mistyped !command used to fall through to the model and spend
+        # tokens on something that was never a request. suggest, don't guess.
+        if low.startswith("!"):
+            token = low.split()[0]
+            known = _known_commands()
+            if token not in known:
+                close = difflib.get_close_matches(token, known, n=1, cutoff=0.6)
+                hint = f"{RST} {DIM}did you mean {OR}{close[0]}{RST}{DIM}?{RST}" if close else f"{RST}"
+                return (f"{RED}  unknown command: {token}{hint}\n"
+                        f"{DIM}  !help lists commands. Drop the ! to ask in plain English.{RST}")
 
         if low in GREETINGS:
             return f"{WB}  Hey. What are we building?{RST}"
