@@ -81,6 +81,35 @@ def compact_for_history(text: str) -> str:
     return _CODE_FENCE_RE.sub(_fence, text)
 
 
+RUN_CMD_RE = re.compile(r'<run_cmd>\n?(.*?)</run_cmd>', re.DOTALL)
+DIFF_BLOCK_RE = re.compile(r'```diff\b', re.IGNORECASE)
+DELETE_TAG_RE = re.compile(r'<delete_file\b', re.IGNORECASE)
+ANSI_RE = re.compile(r'\x1b\[[0-9;]*m')
+PLAN_LABEL_RE = re.compile(r'^\s*(?:\*\*)?(?:PLAN|ACTION)\b[^\n]*$', re.IGNORECASE)
+BULLET_RE = re.compile(r'^\s*[-*•]\s')
+
+
+def plain(text: str) -> str:
+    """Terminal colour codes removed (safe to put back into a prompt)."""
+    return ANSI_RE.sub("", text or "").strip()
+
+
+def hide_plan_scaffold(text: str) -> str:
+    """Older models still emit PLAN:/ACTION: labels; don't show them."""
+    kept, skipping_plan = [], False
+    for line in (text or "").splitlines():
+        label = PLAN_LABEL_RE.match(line)
+        if label:
+            skipping_plan = bool(re.match(r'^\s*(?:\*\*)?PLAN\b', line, re.I))
+            continue
+        if skipping_plan and BULLET_RE.match(line):
+            continue
+        if line.strip():
+            skipping_plan = False
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
 # ── Safety config ──────────────────────────────────────────────────────────────
 @dataclass
 class AssistantConfig:
@@ -190,10 +219,11 @@ TAG GRAMMAR — you communicate file operations using these XML-style tags:
    lines that need changing — don't rewrite the whole file.
 
 3. <run_cmd>shell command here</run_cmd>
-   Use this for install, build, test, or any shell commands.
-   Examples: <run_cmd>pip install requests</run_cmd>
-             <run_cmd>npm install</run_cmd>
-             <run_cmd>python -m pytest</run_cmd>
+   Use this ONLY to install, build, test or verify something you wrote.
+   Shell commands run inside the current working folder; use paths relative
+   to it. Never run ls, pwd, cat, find or tree just to look around — the
+   project tree and relevant files are already supplied in the prompt.
+   Go straight to writing files.
 
 4. <delete_file path="path/file.ext"/>
    Use this to delete files that are no longer needed.
@@ -215,15 +245,14 @@ CONTEXT EFFICIENCY:
   and the turn fails; anonymous output.N files are never created.
   For big files, emit the complete file in one tag — do not truncate.
 
-RESPONSE FORMAT — always follow this structure:
-PLAN:
-- 3-5 short bullet points describing what you will do
-
-ACTION:
-<write_file path="path/file.ext">full contents</write_file>
+RESPONSE FORMAT — output the action tags themselves, nothing else.
+Do NOT print PLAN: or ACTION: labels or a plan summary. Go straight to the
+write_file/diff/run_cmd tags. Moon prints its own file receipt afterwards.
 
 STRICT OUTPUT RULES:
-- PLAN is text only — never put tags or commands inside PLAN.
+- One prompt is enough: write the complete solution now. Do not stop after
+  only explaining what you will do. If you run a command, Moon feeds its
+  output back to you automatically and you must then finish the work.
 - Output EVERY file in full. NEVER truncate. NEVER use placeholders.
 - NEVER output raw markdown code blocks or bare code in chat (except diff
   blocks). Code that is only in chat is NOT saved: the turn fails and
@@ -884,7 +913,14 @@ class Assistant:
             self.scope = "" if rel_dir == "." else rel_dir
             self.session.remember_project(self.workspace, name=os.path.basename(self.workspace), scope=self.scope)
             return True, path
-        os.makedirs(full, exist_ok=True)
+        # Never create a folder from a typed scope name. The old launch-time
+        # picker sent arbitrary strings ("!help", "exit", "e") through here
+        # and left junk directories in every project. Focus existing folders
+        # only; !mkdir is the explicit way to create one.
+        if not os.path.isdir(full):
+            if os.path.exists(full):
+                return False, f"not a folder: {path}"
+            return False, f"folder does not exist: {path}"
         rel = os.path.relpath(full, self.workspace)
         self.scope = "" if rel == "." else rel
         self.session.remember_project(self.workspace, name=os.path.basename(self.workspace), scope=self.scope)
@@ -1238,6 +1274,7 @@ class Assistant:
             finally:
                 self.thinking.stop()
 
+        observe_lines: list[str] = []
         if not used_fusion and intent in ("generate", "patch"):
             if self._is_truncated(raw):
                 self.thinking.start()
@@ -1249,10 +1286,16 @@ class Assistant:
                     return (f"{RED}  ✗ model reply was truncated mid-file after 3 tries — "
                             f"nothing was saved. Try again with a smaller request.{RST}")
                 raw = stitched
-            raw = self._ensure_saved(raw, msgs)
+            self.thinking.start()
+            try:
+                raw, observe_lines, convo = self._observe_and_continue(raw, msgs)
+            finally:
+                self.thinking.stop()
+            raw = self._ensure_action(raw, convo)
             if raw is None:
-                return (f"{RED}  ✗ the model produced code but no named files — "
-                        f"nothing was saved. Ask it to use write_file tags.{RST}")
+                return (f"{RED}  ✗ the model produced no file or command after one retry — "
+                        f"nothing was saved. It must use write_file tags with real "
+                        f"file names, not a plan-only reply.{RST}")
 
         self.tracker.track(msgs, raw)
         self.history.append({"role": "user",     "content": user_input})
@@ -1268,6 +1311,8 @@ class Assistant:
             if intent in ("generate","patch","test","debug"):
                 result = self._tool_loop(result)
 
+        if observe_lines:
+            result = "\n".join(observe_lines + ([result] if result else []))
         if result: status("Done")
         return result
 
@@ -1443,6 +1488,90 @@ class Assistant:
                 return None
         return (result.content or "") + "\n[tool turn limit reached]"
 
+    # ── Command execution (shared by _process and the observe loop) ─────────────
+    def _run_cmd_tag(self, cmd: str) -> tuple[str, str]:
+        """One guarded shell command. Returns (status, ready-to-show text)."""
+        cmd = (cmd or "").strip()
+        safe, why = self._check_cmd(cmd)
+        if not safe:
+            return "blocked", (f"{RED}  ✗ blocked command: {cmd[:60]}{RST}\n"
+                               f"{DIM}    {why}{RST}")
+        safe, why = self._remote_cmd_allowed(cmd)
+        if not safe:
+            self._log_change("command", f"blocked remotely: {cmd[:140]}")
+            return "blocked", (f"{RED}  ✗ blocked remote command: {cmd[:60]}{RST}\n"
+                               f"{DIM}    {why}{RST}")
+        tool_line("", "Bash", cmd, running=False)
+        if self.config.autorun and self.security_mode != "high":
+            result = self._shell(cmd)
+            self._log_change("command", cmd[:160], result[:300])
+            return "ok", result
+        if confirm_cmd(cmd):
+            result = self._shell(cmd)
+            self._log_change("command", cmd[:160], result[:300])
+            return "ok", result
+        self._log_change("command", f"declined: {cmd[:140]}")
+        return "skipped", f"{DIM}  skipped{RST}"
+
+    def _reply_actions(self, reply: str) -> tuple[list[str], list, bool]:
+        """(commands, named writes, has a non-command action) for one reply."""
+        commands = [m.group(1).strip() for m in RUN_CMD_RE.finditer(reply or "")]
+        writes, _, _ = parse_writes(reply, self._existing_content)
+        other = bool(writes or DIFF_BLOCK_RE.search(reply or "")
+                     or DELETE_TAG_RE.search(reply or ""))
+        return commands, writes, other
+
+    def _observe_and_continue(self, raw: str, msgs: list) -> tuple[str, list, list]:
+        """Text-mode observe→continue loop. Max four rounds including the first."""
+        steps, convo = [], list(msgs)
+        for round_no in range(1, 5):
+            commands, _, _ = self._reply_actions(raw)
+            if not commands:
+                break
+            self.thinking.stop()          # keep command output readable
+            observations = []
+            for cmd in commands:
+                _status, result = self._run_cmd_tag(cmd)
+                observations.append(f"$ {cmd}\n{plain(result)}")
+            if round_no == 4:
+                # Already executed; never run these tags a second time, and
+                # drop the scaffold from the round that just ran so it isn't
+                # mistaken for a brand-new plan-only reply.
+                raw = hide_plan_scaffold(RUN_CMD_RE.sub("", raw))
+                break
+            steps.append(f"{DIM}  step {round_no + 1}/4{RST}")
+            self.thinking.start()
+            convo = convo + [
+                {"role": "assistant", "content": raw},
+                {"role": "user", "content": untrusted_block(
+                    "Command output from the command you asked Moon to run. "
+                    "Use it to finish the task now.\n\n"
+                    + "\n\n".join(observations), "COMMAND OUTPUT")},
+            ]
+            raw = self._call(convo)
+        return raw, steps, convo
+
+    def _ensure_action(self, raw: str, msgs: list) -> str | None:
+        """PLAN/ACTION-only and code-only replies are failures, not turns."""
+        commands, writes, other = self._reply_actions(raw)
+        if commands or writes or other:
+            return raw
+        scaffold = any(PLAN_LABEL_RE.match(line) for line in (raw or "").splitlines())
+        if not scaffold and count_code_lines(raw) < 6:
+            return raw
+        followup = list(msgs) + [
+            {"role": "assistant", "content": raw},
+            {"role": "user", "content": (
+                "Nothing was saved or run. Do the work now: save it with "
+                "write_file tags and real file names (or run_cmd for a real "
+                "build/test step). Output only action tags, no PLAN/ACTION.")},
+        ]
+        retry = self._call(followup)
+        commands, writes, other = self._reply_actions(retry)
+        if commands or writes or other:
+            return retry
+        return None
+
     # ── Reply completeness ───────────────────────────────────────────────────────
     def _existing_content(self, path: str) -> str | None:
         safe, resolved = self._tool_path(path)
@@ -1480,23 +1609,6 @@ class Assistant:
         if self._unclosed_write(reply):
             return None
         return reply
-
-    def _ensure_saved(self, reply: str, msgs: list) -> str | None:
-        """Code in chat is not success: ask once to save it with real names."""
-        writes, _, unclosed = parse_writes(reply, self._existing_content)
-        if unclosed or writes or count_code_lines(reply) < 6:
-            return reply
-        followup = list(msgs) + [
-            {"role": "assistant", "content": reply},
-            {"role": "user", "content": (
-                "That code was not saved. Save it with write_file tags and real "
-                "file names. Output only the write_file tags, no prose.")},
-        ]
-        retry = self._call(followup, max_tokens=16000)
-        saved, _, still_unclosed = parse_writes(retry, self._existing_content)
-        if saved and not still_unclosed:
-            return retry
-        return None
 
     # ── Model call (single choke point) ──────────────────────────────────────────
     def _call(self, msgs: list, max_tokens: int = 16000) -> str:
@@ -1701,32 +1813,11 @@ class Assistant:
             self._log_change("write", f"wrote {spec.path}",
                              f"{lines_n} lines · {resolved}")
         self.undo.save_manifest()
-        # run_cmd — autorun check + path validation
-        for m in re.compile(r'<run_cmd>\n?(.*?)</run_cmd>', re.DOTALL).finditer(response):
-            cmd = m.group(1).strip()
-            safe, why = self._check_cmd(cmd)
-            if not safe:
-                out.append(f"{RED}  ✗ blocked command: {cmd[:60]}{RST}\n{DIM}    {why}{RST}")
-                continue
-            safe, why = self._remote_cmd_allowed(cmd)
-            if not safe:
-                out.append(f"{RED}  ✗ blocked remote command: {cmd[:60]}{RST}\n{DIM}    {why}{RST}")
-                self._log_change("command", f"blocked remotely: {cmd[:140]}")
-                continue
-            tool_line("", "Bash", cmd, running=False)
-            if self.config.autorun and self.security_mode != "high":
-                result = self._shell(cmd)
-                out.append(result)
-                self._log_change("command", cmd[:160], result[:300])
-            else:
-                if confirm_cmd(cmd):
-                    result = self._shell(cmd)
-                    out.append(result)
-                    self._log_change("command", cmd[:160], result[:300])
-                else:
-                    out.append(f"{DIM}  skipped{RST}")
-                    self._log_change("command", f"declined: {cmd[:140]}")
-        remaining = re.sub(r'<run_cmd>\n?.*?</run_cmd>', '', remaining, flags=re.DOTALL)
+        # run_cmd — same guard/confirmation as the observe loop
+        for m in RUN_CMD_RE.finditer(response):
+            _status, result = self._run_cmd_tag(m.group(1))
+            out.append(result)
+        remaining = RUN_CMD_RE.sub("", remaining)
 
         # delete_file — path validation
         for m in re.compile(r'<delete_file\s+path=["\']([^"\']+)["\']/?>', re.DOTALL).finditer(response):
@@ -1745,7 +1836,20 @@ class Assistant:
 
         if receipt:
             if saved_lines:
-                out.append(f"{GRN}  saved {', '.join(f'{p} ({n} lines)' for p, n in saved_lines)}{RST}")
+                verified = []
+                for path, _n in saved_lines:
+                    safe, resolved = self._tool_path(path)
+                    try:
+                        if not safe or not os.path.isfile(resolved):
+                            raise OSError("missing")
+                        with open(resolved, encoding="utf-8") as f:
+                            actual = len(f.read().splitlines())
+                        verified.append(f"{path} ({actual} lines)")
+                    except OSError:
+                        verified.append(f"{path} (not verified)")
+                out.append(f"{GRN}  saved {', '.join(verified)}{RST}")
+                if all("not verified" not in v for v in verified):
+                    out.append(f"{DIM}  ✓ verified on disk{RST}")
             else:
                 out.append(f"{DIM}  nothing was saved{RST}")
         elif len(files_written) > 1:
@@ -1753,7 +1857,7 @@ class Assistant:
                        f"{sum(l for _, l in files_written)} lines total{RST}")
 
         # leftover prose — never dump code that was not saved into chat.
-        leftover = re.sub(r'<[^>]+>', '', remaining).strip()
+        leftover = hide_plan_scaffold(re.sub(r'<[^>]+>', '', remaining)).strip()
         code_lines = count_code_lines(leftover)
         if receipt and not saved_lines and code_lines >= 6:
             out.append(f"{RED}  ✗ nothing was saved — code appeared only in the reply{RST}")
@@ -1965,7 +2069,7 @@ class Assistant:
         try:
             t = cmd_timeout(cmd, default=15)
             r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
-                               timeout=t, cwd=self.workspace)
+                               timeout=t, cwd=self.root)
             out = (r.stdout + r.stderr).strip()
             err_kws = ("error","traceback","exception","syntaxerror","nameerror",
                        "typeerror","importerror","fatal","undefined is not")
@@ -2111,7 +2215,7 @@ class Assistant:
         git_str = ""
         if is_git_repo(self.workspace):
             branch = subprocess.run("git branch --show-current", shell=True,
-                                    capture_output=True, text=True, cwd=self.workspace).stdout.strip()
+                                    capture_output=True, text=True, cwd=self.root).stdout.strip()
             git_str = f"\n{DIM}  git      :{RST} {WB}{branch}{RST}"
         autorun_str = (f"{DIM}n/a (high){RST}" if self.security_mode == "high"
                         else (f"{OR}on{RST}" if self.config.autorun else f"{GRN}off{RST}"))
@@ -2152,7 +2256,7 @@ class Assistant:
     def _shell(self, cmd: str) -> str:
         try:
             r = subprocess.run(cmd, shell=True, capture_output=True,
-                               text=True, timeout=cmd_timeout(cmd), cwd=self.workspace)
+                               text=True, timeout=cmd_timeout(cmd), cwd=self.root)
             out = (r.stdout + r.stderr).strip()
             return f"{DIM}{out}{RST}" if out else f"{DIM}  [done]{RST}"
         except subprocess.TimeoutExpired:
