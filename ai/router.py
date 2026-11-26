@@ -150,7 +150,8 @@ WEB_SEARCH_TOOL = {
 
 def call_resilient(messages: list, model: str, max_tokens: int = 8192,
                     temperature: float = 0.2, retries: int = 3,
-                    tools: list | None = None) -> tuple[str, Optional[str]]:
+                    tools: list | None = None,
+                    on_chunk=None) -> tuple[str, Optional[str]]:
     """
     Drop-in replacement for ai.openrouter_client.call_openrouter that adds
     one thing: if `model` turns out to be a dead/unrouted free model (see
@@ -167,7 +168,8 @@ def call_resilient(messages: list, model: str, max_tokens: int = 8192,
 
     try:
         content = call_openrouter(messages, model, max_tokens=max_tokens,
-                                   temperature=temperature, retries=retries, tools=tools)
+                                   temperature=temperature, retries=retries, tools=tools,
+                                   on_chunk=on_chunk)
         return content, None
     except ModelUnavailableError as first_err:
         tried = {model}
@@ -178,7 +180,8 @@ def call_resilient(messages: list, model: str, max_tokens: int = 8192,
             tried.add(cand_id)
             try:
                 content = call_openrouter(messages, cand_id, max_tokens=max_tokens,
-                                           temperature=temperature, retries=1, tools=tools)
+                                           temperature=temperature, retries=1, tools=tools,
+                                           on_chunk=on_chunk)
             except ModelUnavailableError:
                 continue
             set_model(key)

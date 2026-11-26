@@ -2,7 +2,7 @@ from __future__ import annotations
 import difflib
 import re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
 from dataclasses import dataclass
-from ai.openrouter_client import search_models, test_connection
+from ai.openrouter_client import search_models, test_connection, StreamInterrupted
 from ai.router import (get_active_model, get_active_label, set_model, set_default_model,
                        show_model_menu, register_search_results, format_search_results, MODELS,
                        get_model_tags, get_active_tags, find_free_models, call_resilient, WEB_SEARCH_TOOL)
@@ -1317,7 +1317,21 @@ class Assistant:
         tools = None
         if self.config.websearch and "tools" in get_active_tags():
             tools = [WEB_SEARCH_TOOL]
-        content, note = call_resilient(msgs, get_active_model(), max_tokens=max_tokens, tools=tools)
+
+        def on_chunk(chunk: str):
+            # The spinner thread owns the status line; just count tokens
+            # rather than printing over it. Partial text is kept by the
+            # client if Ctrl+C arrives mid-stream.
+            self.thinking.set_tokens(self.thinking._tokens + max(1, len(chunk) // 4))
+
+        try:
+            content, note = call_resilient(msgs, get_active_model(), max_tokens=max_tokens,
+                                           tools=tools, on_chunk=on_chunk)
+        except StreamInterrupted as e:
+            # Keep what arrived, but strip half-written tool tags so an
+            # interrupted reply never applies a partial file edit.
+            return (sanitize_file_content(e.partial)
+                    + "\n\n[interrupted — nothing was applied]")
         if note:
             tool_line("", "Model switched", note, running=False)
             self._log_change("model", f"automatic fallback — {note}")

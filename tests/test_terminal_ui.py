@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ai.assistant as assistant_module  # noqa: E402
 import main  # noqa: E402
 from ai.assistant import Assistant  # noqa: E402
+from ai.openrouter_client import StreamInterrupted  # noqa: E402
 
 
 class FakeStore:
@@ -39,7 +40,9 @@ class TestTerminalUi(unittest.TestCase):
         os.makedirs(self.ws)
         with patch.object(assistant_module, "SessionStore", FakeStore), \
              patch.object(assistant_module, "UndoManager",
-                          lambda *a, **k: SimpleNamespace(_manifest=[])), \
+                          lambda *a, **k: SimpleNamespace(
+                              _manifest=[], backup=lambda p: None,
+                              save_manifest=lambda: None)), \
              patch.dict(os.environ, {"MOON_CHANGE_LOG": "0"}):
             self.a = Assistant(self.ws, security_mode="low")
 
@@ -94,6 +97,15 @@ class TestTerminalUi(unittest.TestCase):
             main.show_working_folder(self.a)
         self.assertIn("Enter = work on the whole project", full.getvalue())
         self.assertIn("working folder", full.getvalue())
+
+    def test_interrupted_stream_keeps_text_without_applying_tags(self):
+        partial = "half reply <write_file path=\"a.py\">oops</write_file>"
+        with patch.object(assistant_module, "call_resilient",
+                          side_effect=StreamInterrupted(partial)):
+            out = self.a.chat("please add a feature")
+        self.assertIn("half reply", out)
+        self.assertIn("nothing was applied", out)
+        self.assertNotIn("<write_file", out)
 
     def test_changes_command_points_at_log_folder(self):
         with patch.object(assistant_module, "recent_changes", lambda *a, **k: []):

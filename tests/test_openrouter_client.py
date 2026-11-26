@@ -6,7 +6,26 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from ai.openrouter_client import call_openrouter  # noqa: E402
+from ai.openrouter_client import (StreamInterrupted, _request_timeout,  # noqa: E402
+                                  call_openrouter)
+
+
+def _stream_line(text):
+    return ("data: " + json.dumps({"choices": [{"delta": {"content": text}}]}) + "\n").encode()
+
+
+class _StreamResponse:
+    def __init__(self, lines):
+        self._lines = lines
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def __iter__(self):
+        return iter(self._lines)
 
 
 class _FakeResponse:
@@ -66,6 +85,69 @@ class TestAnthropicRequest(unittest.TestCase):
 
         self.assertNotIn("system", captured["body"])
         self.assertEqual(captured["body"]["messages"], messages)
+
+
+class TestTimeoutAndStreaming(unittest.TestCase):
+    def test_timeout_is_read_at_call_time(self):
+        with patch.dict(os.environ, {"MOON_TIMEOUT": "900"}):
+            self.assertEqual(_request_timeout(), 900)
+        with patch.dict(os.environ, {"MOON_TIMEOUT": "oops"}):
+            self.assertEqual(_request_timeout(), 600)
+
+    def test_timeout_error_becomes_a_friendly_connection_error(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured["timeout"] = timeout
+            raise TimeoutError("too slow")
+
+        with patch.dict(os.environ, {"MOON_TIMEOUT": "900", "OPENROUTER_API_KEY": "sk-or-x"}), \
+             patch("ai.openrouter_client.urllib.request.urlopen", fake_urlopen):
+            with self.assertRaises(ConnectionError) as ctx:
+                call_openrouter([{"role": "user", "content": "hi"}],
+                                "z-ai/glm-4.5-air:free", retries=1)
+        self.assertEqual(captured["timeout"], 900)
+        self.assertIn("900s", str(ctx.exception))
+
+    def test_sse_chunks_are_streamed_to_the_callback(self):
+        seen = []
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _StreamResponse([_stream_line("Hel"), _stream_line("lo"),
+                                    b"data: [DONE]\n"])
+
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-x"}), \
+             patch("ai.openrouter_client.urllib.request.urlopen", fake_urlopen):
+            out = call_openrouter([{"role": "user", "content": "hi"}],
+                                  "z-ai/glm-4.5-air:free", retries=1,
+                                  on_chunk=seen.append)
+        self.assertEqual(out, "Hello")
+        self.assertEqual(seen, ["Hel", "lo"])
+        self.assertTrue(captured["body"]["stream"])
+
+    def test_ctrl_c_keeps_partial_output(self):
+        class Interrupting:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def __iter__(self):
+                yield _stream_line("half reply")
+                raise KeyboardInterrupt()
+
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-x"}), \
+             patch("ai.openrouter_client.urllib.request.urlopen",
+                   lambda req, timeout=None: Interrupting()):
+            with self.assertRaises(StreamInterrupted) as ctx:
+                call_openrouter([{"role": "user", "content": "hi"}],
+                                "z-ai/glm-4.5-air:free", retries=1,
+                                on_chunk=lambda x: None)
+        self.assertIn("half reply", ctx.exception.partial)
+        self.assertIn("interrupted", ctx.exception.partial)
 
 
 if __name__ == "__main__":

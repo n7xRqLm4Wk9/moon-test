@@ -231,6 +231,15 @@ retries on a different free model and switches to it for the rest of
 the session — you'll see a one-line note when that happens instead of
 a raw error.
 
+## Timeouts and streaming
+
+Long file generations on slow free models can take a while. Moon reads
+`MOON_TIMEOUT` at each request (default `600` seconds), so you can raise or
+lower it without restarting. Replies stream by default in the REPL, which
+keeps the spinner alive while tokens arrive; set `MOON_STREAM=0` to force a
+single non-streaming response. Pressing Ctrl+C mid-stream keeps the text
+that already arrived and applies no partial file edits.
+
 ## API keys
 
 Moon reads keys from environment variables, falling back to

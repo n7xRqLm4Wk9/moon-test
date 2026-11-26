@@ -7,6 +7,14 @@ import os, json, time, urllib.request, urllib.error, urllib.parse
 CODING_SYSTEM_PROMPT = ""  # kept for imports
 
 
+class StreamInterrupted(RuntimeError):
+    """Ctrl+C during an SSE reply. `partial` is what arrived before the stop."""
+
+    def __init__(self, partial: str):
+        super().__init__("interrupted — partial output kept")
+        self.partial = partial
+
+
 class ModelUnavailableError(RuntimeError):
     """Raised when OpenRouter reports a model as gone/unroutable (HTTP 404,
     or 400/502/503 for a ':free'-suffixed model specifically). OpenRouter's
@@ -266,9 +274,46 @@ def test_connection() -> tuple[bool, str]:
         return False, str(e)
 
 
+def _request_timeout() -> int:
+    """Read at call time — config/api_key.env is loaded after imports."""
+    raw = os.environ.get("MOON_TIMEOUT", "600")
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return 600
+
+
+def _read_sse(resp, on_chunk) -> str:
+    """Collect OpenAI-style `data: {...}` frames into one reply."""
+    parts: list[str] = []
+    try:
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                frame = json.loads(data)
+            except ValueError:
+                continue
+            delta = (frame.get("choices") or [{}])[0].get("delta") or {}
+            chunk = delta.get("content") or ""
+            if chunk:
+                parts.append(chunk)
+                on_chunk(chunk)
+    except KeyboardInterrupt:
+        # Never throw away tokens the person already waited for. The caller
+        # turns this into a message without running any tool tags in it.
+        raise StreamInterrupted("".join(parts) + "\n[interrupted — partial output]")
+    return "".join(parts)
+
+
 def call_openrouter(messages: list, model: str,
                     max_tokens: int = 8192, temperature: float = 0.2,
-                    retries: int = 3, tools: list | None = None) -> str:
+                    retries: int = 3, tools: list | None = None,
+                    on_chunk=None) -> str:
     provider = detect_provider(model)
     url = ENDPOINTS.get(provider, ENDPOINTS["openrouter"])
     key = KEYS.get(provider, KEYS["openrouter"])()
@@ -308,6 +353,12 @@ def call_openrouter(messages: list, model: str,
     # Moon doesn't currently need tools on those paths.
     if tools and provider == "openrouter":
         body["tools"] = tools
+    # Streaming is opt-in per call (the REPL passes a callback). Anthropic's
+    # direct API uses a different event format, so it stays non-streaming.
+    stream = bool(on_chunk) and provider != "anthropic" and \
+        os.environ.get("MOON_STREAM", "1").lower() not in ("0", "false", "no")
+    if stream:
+        body["stream"] = True
 
     payload = json.dumps(body).encode("utf-8")
 
@@ -325,8 +376,11 @@ def call_openrouter(messages: list, model: str,
 
     for attempt in range(1, retries + 1):
         try:
+            timeout = _request_timeout()      # env may change after imports
             req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if stream:
+                    return _read_sse(resp, on_chunk).strip()
                 data = json.loads(resp.read().decode("utf-8"))
                 # Anthropic returns differently
                 if provider == "anthropic":
@@ -334,6 +388,15 @@ def call_openrouter(messages: list, model: str,
                 msg     = data["choices"][0]["message"]
                 content = msg.get("content") or msg.get("reasoning") or ""
                 return content.strip()
+
+        except TimeoutError:
+            # socket.timeout is an alias of TimeoutError, NOT a URLError.
+            if attempt < retries:
+                time.sleep(1.5)
+                continue
+            raise ConnectionError(
+                f"Timed out after {timeout}s — raise MOON_TIMEOUT for slow models"
+            )
 
         except urllib.error.HTTPError as e:
             resp_body = e.read().decode("utf-8", errors="replace")
