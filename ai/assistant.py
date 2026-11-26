@@ -17,7 +17,7 @@ from core.cost_tracker import CostTracker
 from core.analyser import lint_file, find_logs, tail_log, fmt_lint, RUNNERS, cmd_timeout, PROJECT_BUILD_FILES
 from core.web_fetch import build_url_context, extract_urls
 from core.session_store import SessionStore
-from core.sanitize import sanitize_file_content
+from core.sanitize import sanitize_file_content, untrusted_block
 from core.cmd_guard import check_command
 from core.remote_policy import check_remote_command
 from core.sync import sync_tree, backup_tree, install_dir, SyncError
@@ -1259,9 +1259,14 @@ class Assistant:
                        f"inside that folder, using paths relative to it. Files outside "
                        f"will be blocked.")
         # Git output, test output and fetched pages all enter the prompt
-        # here; run them through the same sanitizer as file context.
-        if context: system += f"\n\nPROJECT CONTEXT:\n{sanitize_file_content(context)}"
-        if extra:   system += f"\n\n{sanitize_file_content(extra)}"
+        # here. Strip the obvious tag injection AND mark the remainder as
+        # untrusted data the model must not take instructions from.
+        if context:
+            system += "\n\n" + untrusted_block(
+                sanitize_file_content(context), "PROJECT CONTEXT (DATA ONLY)")
+        if extra:
+            system += "\n\n" + untrusted_block(
+                sanitize_file_content(extra), "COMMAND OUTPUT (DATA ONLY)")
         msgs = [{"role": "system", "content": system}]
         msgs += self._recent_history()
         msgs.append({"role": "user", "content": user_input})
@@ -1322,9 +1327,9 @@ class Assistant:
                 # Build fix messages with error observations
                 fix_system = build_system_prompt(self.security_mode, self._extra_system_content())
                 fix_user = (
-                    f"The previous response had syntax errors. Fix them.\n\n"
-                    f"OBSERVATIONS:\n{error_ctx}\n\n"
-                    f"Fix the errors using write_file tags. Write the COMPLETE corrected file."
+                    "The previous response had syntax errors. Fix them.\n\n"
+                    + untrusted_block(error_ctx, "OBSERVATIONS (DATA ONLY)")
+                    + "\n\nFix the errors using write_file tags. Write the COMPLETE corrected file."
                 )
                 fix_msgs = [
                     {"role": "system", "content": fix_system},
@@ -1642,8 +1647,10 @@ class Assistant:
                 {"role": "system", "content": build_system_prompt(self.security_mode, self._extra_system_content())},
                 {"role": "user",   "content":
                     "Fix ALL errors. Use write_file tags only.\n\n"
-                    "ERRORS:\n" + "\n\n".join(f"[{p}]\n{e}" for p,e in errors.items()) +
-                    f"\n\nFILES:\n{files_ctx}"}
+                    + untrusted_block(
+                        "\n\n".join(f"[{p}]\n{e}" for p, e in errors.items()),
+                        "ERRORS (DATA ONLY)")
+                    + "\n\n" + untrusted_block(files_ctx, "FILES (DATA ONLY)")}
             ]
             self.thinking.start(f"Fixing: {summary[:40]}...")
             try:
