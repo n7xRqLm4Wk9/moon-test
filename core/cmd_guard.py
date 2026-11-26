@@ -288,6 +288,26 @@ def _command_positions(seg: list[str]) -> list[int]:
     return pos
 
 
+def command_names(cmd: str) -> list[str]:
+    """Command names a shell would actually run, using the same parser as the guard.
+
+    Used by the remote-command allowlist. Dynamic constructs are reported as
+    '<dynamic>' so callers fail closed instead of guessing at hidden commands.
+    """
+    text, dynamic, always = _preprocess(cmd)
+    if always or dynamic:
+        return ["<dynamic>"]
+    try:
+        tokens = _tokenize(text)
+    except ValueError:
+        return []
+    names: list[str] = []
+    for seg in _segments(tokens):
+        for i in _command_positions(seg):
+            names.append(_norm(seg[i]))
+    return names
+
+
 def _script_indexes(seg: list[str], i: int) -> list[int]:
     """Indexes in `seg` of the script/pattern argument of a sed/awk/grep at position i."""
     idx: list[int] = []

@@ -17,6 +17,9 @@ password, not a formality:
     via the MOON_API_SECRET env var
   - every request must send it as: Authorization: Bearer <secret>
   - requests without a valid secret get a 401, period — no dev bypass
+  - holding the secret does NOT grant an unrestricted shell by default:
+    remote commands are allowlisted (or require per-request approval) —
+    see docs/REMOTE.md
 """
 from __future__ import annotations
 import os, sys, json, re, secrets, hashlib, hmac, time, threading
@@ -27,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ai.assistant import Assistant
 from ai.router import get_active_label
+from core.remote_policy import RemotePolicy
 from main import resolve_workspace  # reuses the exact same sandbox logic as the CLI
 
 ANSI_RE = re.compile(r"\033\[[0-9;]*m")
@@ -107,6 +111,18 @@ def _get_assistant(session_id: str, workspace: str, security_mode: str) -> Assis
                 workspace, security_mode=security_mode, force_autorun=True
             )
         return _assistants[session_id]
+
+
+def _apply_remote_policy(assistant, data: dict) -> None:
+    """Apply the request's command policy to this session's Assistant.
+
+    The mode comes from the server environment (not the caller). Only the
+    `approve_commands` flag is caller-supplied, and it is honoured only in
+    'approval' mode — a trusted bot may set it, a random client cannot
+    switch modes by sending a field.
+    """
+    assistant.remote_policy = RemotePolicy.from_env()
+    assistant.remote_approved = data.get("approve_commands") is True
 
 
 def _rate_allowed(session_id: str) -> bool:
@@ -200,6 +216,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             assistant = _get_assistant(session_id, WORKSPACE, SECURITY_MODE)
+            _apply_remote_policy(assistant, data)
             raw_response = assistant.chat(message)
             clean_response = ANSI_RE.sub("", raw_response or "")
             self._send_json(200, {"response": clean_response, "session_id": session_id})
@@ -248,6 +265,9 @@ def main():
     print(f"  workspace : {WORKSPACE}")
     print(f"  security  : {SECURITY_MODE}")
     print(f"  autorun   : forced ON (see note above — no confirmation prompts over HTTP)")
+    policy = RemotePolicy.from_env()
+    print(f"  commands  : remote mode={policy.mode} "
+          f"({'allowlist: ' + ', '.join(sorted(policy.allowlist)) if policy.mode == 'allowlist' else 'see docs/REMOTE.md'})")
     print(f"  secret    : {API_SECRET}")
     print(f"              (saved to config/api_secret.txt — send as 'Authorization: Bearer <secret>')")
     print(f"  model     : {get_active_label()}")

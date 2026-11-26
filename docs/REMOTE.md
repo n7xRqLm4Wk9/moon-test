@@ -62,8 +62,8 @@ tail -f $PREFIX/var/log/sv/cloudflared/current
 ```
 
 Every request needs `Authorization: Bearer <secret>` — treat it like a
-password. Anyone with the URL *and* the secret has full shell/file
-access to your phone through Moon.
+password. Anyone with the URL *and* the secret can chat with Moon and use
+the commands allowed by the remote command policy below.
 
 ## 5. Talk to it directly (sanity check)
 
@@ -193,6 +193,32 @@ curl https://moon-watchdog.your-subdomain.workers.dev/status
 # {"target_url":"https://your-current-tunnel-url","last_state":"up"}
 ```
 
+## Remote command policy
+
+`api_server.py` forces `!autorun` on because there is nobody at a terminal
+to answer y/n. To stop the shared secret from being a general-purpose
+shell, shell commands issued by remote clients pass an extra check on top
+of Moon's normal command guard. Set these in the server environment (or
+the service's env file) before starting `api_server.py`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MOON_REMOTE_COMMANDS` | `allowlist` | `allowlist`, `approval`, or `all` |
+| `MOON_REMOTE_ALLOWLIST` | `ls,cat,python,python3,pip,pip3,git,npm,node` | comma-separated command names for `allowlist` mode |
+
+- **allowlist (default)** — every command in a remote request must be one
+  of those names. `rm`, `curl`, `bash`, `sh -c`, etc. are refused. File
+  writes/deletes requested through Moon's normal tags still work; this
+  only gates `<run_cmd>` and `!run`.
+- **approval** — all shell commands are refused unless the request body
+  contains `"approve_commands": true`. That flag comes from the caller,
+  so use it only with clients you trust. The bundled Telegram bot sets
+  it when `MOON_TELEGRAM_APPROVE_COMMANDS=1` (its chat-id allowlist is the
+  other half of that trust).
+- **all** — restores the old behaviour. Only choose this if you accept
+  that anyone holding the secret effectively has a shell. An unknown
+  value falls back to `allowlist`, never to `all`.
+
 ## Security notes
 
 - **`!security high` won't work here, on purpose** — it requires typing
@@ -200,7 +226,8 @@ curl https://moon-watchdog.your-subdomain.workers.dev/status
   terminal. The server refuses to start in high mode rather than hang
   requests forever. It also force-enables `!autorun` at startup, since
   there's no human on the other end of an HTTP request either — this
-  applies to every session the process serves, not just one.
+  applies to every session the process serves, not just one. The remote
+  command policy above is what keeps that from being an unrestricted shell.
 - Since command-level confirmation isn't available, **the workspace
   itself is your safety boundary**: `medium` mode restricts file operations
   and the paths named in commands to `/sdcard/moon-prj` (a best-effort

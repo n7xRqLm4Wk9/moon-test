@@ -22,6 +22,8 @@ import os, sys, json, time, urllib.request, urllib.error
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+from core.remote_policy import chat_allowed  # noqa: E402
+
 
 def _load_env_file() -> dict:
     """Same simple KEY="value" parsing convention used elsewhere in this
@@ -58,6 +60,11 @@ if not ALLOWED_CHAT_ID:
     sys.exit("TELEGRAM_CHAT_ID not set in config/api_key.env — see docs/REMOTE.md")
 
 API_PORT = os.environ.get("MOON_API_PORT", "8765")
+# In 'approval' remote mode, this bot speaks only for the one authorized
+# chat, so an explicit opt-in can mark its requests as approved. Leave it
+# unset and remote commands stay blocked unless the server is in allowlist
+# mode. Never set this for a shared bot.
+APPROVE_REMOTE_COMMANDS = os.environ.get("MOON_TELEGRAM_APPROVE_COMMANDS", "").lower() in ("1", "true", "yes")
 SECRET_FILE = os.path.join(HERE, "config", "api_secret.txt")
 
 
@@ -105,7 +112,11 @@ def send_message(chat_id: str, text: str) -> None:
 
 def call_moon(message: str, session_id: str) -> str:
     url = f"http://127.0.0.1:{API_PORT}/chat"
-    payload = json.dumps({"message": message, "session_id": session_id}).encode("utf-8")
+    payload = json.dumps({
+        "message": message,
+        "session_id": session_id,
+        "approve_commands": APPROVE_REMOTE_COMMANDS,
+    }).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=payload,
@@ -155,7 +166,7 @@ def main() -> None:
             chat_id = str(msg["chat"]["id"])
             text = msg["text"]
 
-            if chat_id != str(ALLOWED_CHAT_ID):
+            if not chat_allowed(chat_id, ALLOWED_CHAT_ID):
                 # Never act on this — logged so you can see if someone's
                 # poking at the bot, but no response is sent, no
                 # acknowledgment that it even exists.

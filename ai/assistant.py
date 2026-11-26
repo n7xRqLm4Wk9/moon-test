@@ -19,6 +19,7 @@ from core.web_fetch import build_url_context, extract_urls
 from core.session_store import SessionStore
 from core.sanitize import sanitize_file_content
 from core.cmd_guard import check_command
+from core.remote_policy import check_remote_command
 from core.sync import sync_tree, backup_tree, install_dir, SyncError
 from core.change_logger import ChangeLogger, recent as recent_changes
 from core.theme import ACCENT, DIM, TEXT as WB, OK as GRN, ERR as RED, WARN as YL, OR, RST
@@ -698,6 +699,10 @@ class Assistant:
         )
         if mode == "high":
             self.config.autorun = False
+        # Set by api_server for remote sessions. Local CLI leaves both at
+        # their defaults, so nothing changes for people at a terminal.
+        self.remote_policy = None
+        self.remote_approved = False
 
         self.scope    = ""
         if scope:
@@ -1063,7 +1068,12 @@ class Assistant:
             target = user_input.split(" ",1)[1].strip()
             tool_line("", "Reading file", target, running=True)
             return self._read_validated_file(target)
-        if low.startswith("!run "):           return self._shell(user_input.split(" ",1)[1].strip())
+        if low.startswith("!run "):
+            cmd = user_input.split(" ", 1)[1].strip()
+            safe, why = self._remote_cmd_allowed(cmd)
+            if not safe:
+                return f"{RED}  ✗ blocked remote command: {cmd[:60]}{RST}\n{DIM}    {why}{RST}"
+            return self._shell(cmd)
         if low.startswith("!delete "):        return self._confirm_delete(user_input.split(" ",1)[1].strip())
         if low.startswith("!mkdir "):
             d = user_input.split(" ",1)[1].strip()
@@ -1380,6 +1390,11 @@ class Assistant:
             safe, why = self._check_cmd(cmd)
             if not safe:
                 out.append(f"{RED}  ✗ blocked command: {cmd[:60]}{RST}\n{DIM}    {why}{RST}")
+                continue
+            safe, why = self._remote_cmd_allowed(cmd)
+            if not safe:
+                out.append(f"{RED}  ✗ blocked remote command: {cmd[:60]}{RST}\n{DIM}    {why}{RST}")
+                self._log_change("command", f"blocked remotely: {cmd[:140]}")
                 continue
             tool_line("", "Bash", cmd, running=False)
             if self.config.autorun and self.security_mode != "high":
@@ -1819,6 +1834,10 @@ class Assistant:
                 f"{self.tracker.summary()}")
 
     # ── Shell ────────────────────────────────────────────────────────────────────
+    def _remote_cmd_allowed(self, cmd: str) -> tuple[bool, str]:
+        """Extra gate for commands that arrived through the remote API."""
+        return check_remote_command(self.remote_policy, cmd, self.remote_approved)
+
     def _check_cmd(self, cmd: str) -> tuple[bool, str]:
         """Pre-flight check for a model-issued shell command (see core/cmd_guard.py).
         medium/high: every path the command names must resolve inside the workspace.
