@@ -41,10 +41,14 @@ class TestSetupCompletion(unittest.TestCase):
              patch.object(main, "test_connection", return_value=(True, "connected")), \
              patch.object(main.os, "makedirs"), \
              patch("builtins.open", mock_open()), \
+             patch.object(main.os, "chmod") as chmod, \
              patch("builtins.input", return_value="sk-test"), \
              patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
             main.run_setup()
         self.assertIs(store.get_setting("setup_complete"), True)
+        expected = os.path.join(os.path.dirname(os.path.abspath(main.__file__)),
+                                "config", "api_key.env")
+        chmod.assert_called_once_with(expected, 0o600)
 
     def test_older_installs_with_local_state_skip_setup(self):
         store = FakeStore()

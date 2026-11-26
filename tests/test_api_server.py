@@ -44,6 +44,15 @@ class TestApiServerSessions(unittest.TestCase):
         self.assertTrue(api_server.SESSION_ID_RE.fullmatch("telegram-1234"))
         self.assertIsNone(api_server.SESSION_ID_RE.fullmatch("../etc/passwd"))
 
+    def test_new_secret_file_is_created_private(self):
+        import api_server
+        with tempfile.TemporaryDirectory() as d:
+            secret = os.path.join(d, "api_secret.txt")
+            with patch.object(api_server, "SECRET_FILE", secret), \
+                 patch.dict(os.environ, {}, clear=True):
+                api_server._load_or_create_secret()
+            self.assertEqual(stat.S_IMODE(os.stat(secret).st_mode), 0o600)
+
     def test_existing_secret_file_permissions_are_tightened(self):
         import api_server
         with tempfile.TemporaryDirectory() as d:

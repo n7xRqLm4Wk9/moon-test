@@ -144,6 +144,11 @@ def run_setup():
     os.makedirs(os.path.dirname(env_path), exist_ok=True)
     with open(env_path, "w") as f:
         f.write(f'OPENROUTER_API_KEY="{api_key}"\n')
+    # The file holds a credential; don't leave it readable by other users.
+    try:
+        os.chmod(env_path, 0o600)
+    except OSError:
+        pass  # e.g. a filesystem without chmod (FAT/sdcard)
 
     # Set in environment for the test
     os.environ["OPENROUTER_API_KEY"] = api_key

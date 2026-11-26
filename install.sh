@@ -135,6 +135,7 @@ else
     read -r API_KEY || true
     if [ -n "${API_KEY:-}" ]; then
         echo "OPENROUTER_API_KEY=\"$API_KEY\"" > "$ENV_FILE"
+        chmod 600 "$ENV_FILE" 2>/dev/null || true
         echo -e "${GRN}  ✓ API key saved${RST}"
     else
         echo -e "${DIM}  · skipped — run 'moon setup' to configure later${RST}"

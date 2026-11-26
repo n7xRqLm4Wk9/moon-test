@@ -63,7 +63,10 @@ def _load_or_create_secret() -> str:
         pass
     new_secret = secrets.token_urlsafe(32)
     os.makedirs(os.path.dirname(SECRET_FILE), exist_ok=True)
-    with open(SECRET_FILE, "w") as f:
+    # Create private from the first byte — chmod after open leaves a short
+    # window where the secret can be read by another user on the device.
+    fd = os.open(SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
         f.write(new_secret)
     _harden_secret_file()
     return new_secret
