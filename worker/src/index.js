@@ -17,6 +17,61 @@
  * (set by scheduled(), used to detect transitions).
  */
 
+/**
+ * Compare two strings without short-circuiting on the first difference.
+ * Cloudflare Workers don't expose a stable timingSafeEqual, so do it over
+ * fixed-length UTF-8 bytes and always scan the whole (padded) length.
+ */
+function constantTimeEqual(a, b) {
+  const enc = new TextEncoder();
+  const aa = enc.encode(a == null ? "" : String(a));
+  const bb = enc.encode(b == null ? "" : String(b));
+  const len = Math.max(aa.length, bb.length, 1);
+  let diff = aa.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (aa[i] || 0) ^ (bb[i] || 0);
+  }
+  return diff === 0;
+}
+
+function bearerToken(request) {
+  const auth = request.headers.get("Authorization") || "";
+  return auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+}
+
+function authorized(env, request) {
+  // Fail closed: no configured secret means nobody may use the protected
+  // endpoints, and "Bearer undefined" must never be a valid credential.
+  return Boolean(env.REGISTER_SECRET) && constantTimeEqual(
+    bearerToken(request), env.REGISTER_SECRET
+  );
+}
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function validTunnelUrl(value, env) {
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== "443") return false;
+
+  const configured = (env.ALLOWED_TUNNEL_HOSTS || "trycloudflare.com")
+    .split(",")
+    .map((h) => h.trim().toLowerCase().replace(/^\./, ""))
+    .filter(Boolean);
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  return configured.some((suffix) => host === suffix || host.endsWith("." + suffix));
+}
+
 async function sendTelegram(env, text) {
   const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
   const resp = await fetch(url, {
@@ -51,30 +106,25 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/register" && request.method === "POST") {
-      const auth = request.headers.get("Authorization") || "";
-      if (auth !== `Bearer ${env.REGISTER_SECRET}`) {
-        return new Response(JSON.stringify({ error: "unauthorized" }), {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        });
+      if (!env.REGISTER_SECRET) {
+        return jsonResponse({ error: "server misconfigured: no REGISTER_SECRET" }, 503);
+      }
+      if (!authorized(env, request)) {
+        return jsonResponse({ error: "unauthorized" }, 401);
       }
 
       let body;
       try {
         body = await request.json();
       } catch {
-        return new Response(JSON.stringify({ error: "invalid JSON" }), {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        });
+        return jsonResponse({ error: "invalid JSON" }, 400);
       }
 
-      const targetUrl = (body.url || "").trim();
-      if (!targetUrl.startsWith("https://")) {
-        return new Response(JSON.stringify({ error: "url must be https://" }), {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        });
+      const targetUrl = typeof body.url === "string" ? body.url.trim() : "";
+      if (!validTunnelUrl(targetUrl, env)) {
+        return jsonResponse({
+          error: "url must be https on an allowed trycloudflare/tunnel host",
+        }, 400);
       }
 
       const previous = await env.MOON_WATCHDOG_KV.get("target_url");
@@ -88,17 +138,17 @@ export default {
         await env.MOON_WATCHDOG_KV.delete("last_state");
       }
 
-      return new Response(JSON.stringify({ ok: true, registered: targetUrl }), {
-        headers: { "Content-Type": "application/json" },
-      });
+      return jsonResponse({ ok: true, registered: targetUrl });
     }
 
     if (url.pathname === "/status") {
+      // The URL is a live endpoint for Moon; don't hand it to strangers.
+      if (!authorized(env, request)) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
       const targetUrl = await env.MOON_WATCHDOG_KV.get("target_url");
       const lastState = await env.MOON_WATCHDOG_KV.get("last_state");
-      return new Response(JSON.stringify({ target_url: targetUrl, last_state: lastState }), {
-        headers: { "Content-Type": "application/json" },
-      });
+      return jsonResponse({ target_url: targetUrl, last_state: lastState });
     }
 
     return new Response("moon watchdog worker — see /status", { status: 200 });

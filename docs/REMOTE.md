@@ -186,10 +186,17 @@ you're on **Named Tunnel**, the URL never changes, so registration just
 happens once and stays quiet after that; **Quick Tunnel** users will see
 it re-register every time `cloudflared` restarts with a new URL.
 
-Sanity check it worked:
+If you use a **Named Tunnel** on your own domain, add that host to the
+Worker as a plain binding (not a secret), e.g.
+`ALLOWED_TUNNEL_HOSTS="tunnel.example.com"`. By default only
+`*.trycloudflare.com` URLs can be registered.
+
+Sanity check it worked — `/status` now needs the same bearer secret,
+because it reveals your live tunnel URL:
 
 ```bash
-curl https://moon-watchdog.your-subdomain.workers.dev/status
+curl -H "Authorization: Bearer $MOON_WATCHDOG_REGISTER_SECRET" \
+  https://moon-watchdog.your-subdomain.workers.dev/status
 # {"target_url":"https://your-current-tunnel-url","last_state":"up"}
 ```
 
