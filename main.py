@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from config.settings import WORKSPACE_DIR, load_security_mode, _find_or_create_sandbox, storage_reachable
 from ai.assistant import Assistant
 from ai.router import get_active_label
-from ai.openrouter_client import test_connection, _load_env_file
+from ai.openrouter_client import test_connection, _load_env_file, ModelUnavailableError
 from core.session_store import SessionStore
 from core.change_logger import ChangeLogger
 from core.theme import ACCENT as CY, DIM, TEXT as WB, ACCENT as OR, OK as GRN, ERR as RED, WARN as YL, RST
@@ -50,6 +50,32 @@ CORE_FILES = [
     "config/__init__.py",
     "config/settings.py",
 ]
+
+
+def explain_error(exc: BaseException) -> str:
+    """Turn common API failures into a next step a new user can actually take."""
+    if isinstance(exc, PermissionError):
+        return "the key was rejected — re-run `moon setup` with a valid OpenRouter key"
+    if isinstance(exc, ConnectionError):
+        return "no internet — check your connection and try again"
+    if isinstance(exc, ModelUnavailableError):
+        return "that model isn't available right now — try !model"
+    msg = str(exc).lower()
+    if "api key missing" in msg or ("api key" in msg and "not set" in msg):
+        return "no API key yet — run `moon setup`"
+    if "model" in msg and "unavailable" in msg:
+        return "that model isn't available right now — try !model"
+    return str(exc)
+
+
+def normalize_api_key(raw: str) -> str:
+    """Accept keys pasted with quotes, spaces or a 'Bearer ' prefix."""
+    key = (raw or "").strip()
+    if key[:1] in ('"', "'") and key[-1:] == key[:1]:
+        key = key[1:-1].strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    return key
 
 
 def parse_args():
@@ -161,9 +187,15 @@ def run_setup():
         print(f"\n{DIM}  Setup cancelled.{RST}")
         sys.exit(0)
 
+    api_key = normalize_api_key(api_key)
     if not api_key:
         print(f"{DIM}  No key entered. You can add it later to config/api_key.env{RST}")
         sys.exit(0)
+    if not api_key.startswith("sk-or-"):
+        print(f"{YL}  ⚠ that doesn't look like an OpenRouter key (should start with sk-or-).{RST}")
+        print(f"{DIM}  Free models need no card — a free key still starts sk-or-.{RST}\n")
+    else:
+        print(f"{DIM}  free models need no card — you're good to go.{RST}\n")
 
     # Write to config/api_key.env
     os.makedirs(os.path.dirname(env_path), exist_ok=True)
@@ -370,11 +402,17 @@ def main():
                 print(f"{DIM}  {changed} file change{'s' if changed != 1 else ''} this turn "
                       f"· !undo to revert{RST}")
         except PermissionError as e:
-            print(f"\n{WB}  [auth error] {DIM}{e}{RST}\n")
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
         except ConnectionError as e:
-            print(f"\n{WB}  [network] {DIM}{e}{RST}\n")
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
+        except ModelUnavailableError as e:
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
+        except OSError as e:
+            # EnvironmentError (missing key) lands here. PermissionError is
+            # caught above, so this stays a distinct, actionable message.
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
         except Exception as e:
-            print(f"\n{WB}  [error] {DIM}{e}{RST}\n")
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
 
 if __name__ == "__main__":
     main()
