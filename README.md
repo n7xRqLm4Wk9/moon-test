@@ -267,6 +267,13 @@ priority.
 | `GEMINI_API_KEY` | Direct Gemini models |
 | `API_CUSTOM` + `API_CUSTOM_KEY` | Any OpenAI-compatible custom endpoint |
 
+## Development
+
+Run the stdlib suite with `python3 -m unittest discover -s tests`. The
+GitHub Actions equivalent is kept at `docs/ci-tests.yml`; copy it to
+`.github/workflows/tests.yml` when the GitHub token has the `workflows`
+permission (this sandbox's token does not, so it cannot push that path).
+
 ## License
 
 MIT
