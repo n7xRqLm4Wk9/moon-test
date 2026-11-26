@@ -657,6 +657,66 @@ class UndoManager:
         return f"{DIM}  nothing to restore{RST}"
 
 
+HELP_ESSENTIALS = (
+    ("!help all", "show every command"),
+    ("!status", "model, security, folder, cost"),
+    ("!folder [name|/]", "focus a subfolder, / = whole project"),
+    ("!test [target]", "run tests (or one test)"),
+    ("!changes [n]", "recent changes from the log folder"),
+    ("!undo", "revert the last AI changes"),
+)
+
+HELP_EXAMPLES = (
+    "add a function to utils.py that validates email addresses",
+    "fix the failing tests",
+    "what does this project do?",
+)
+
+
+def _help_groups():
+    """All commands, grouped. Also the source of the typo-suggestion list."""
+    return [
+        ("START HERE", [
+            ("!help", "show this list"),
+            ("!status", "model, security, folder, cost"),
+            ("!tree", "list project files"),
+            ("!folder [name|/]", "focus a subfolder, / = whole project"),
+            ("!read <file>", "print a file"),
+            ("!undo", "revert the last AI changes"),
+            ("!changes [n]", "recent changes from the log folder"),
+        ]),
+        ("BUILD & FIX", [
+            ("!test [target]", "run tests (or one test)"),
+            ("!analyse [path]", "find and fix bugs"),
+            ("!lint [path]", "lint code"),
+            ("!search <text>", "find text in the working folder"),
+            ("!run <cmd>", "run a shell command"),
+            ("!mkdir <dir>", "create a directory"),
+            ("!delete <file>", "delete with confirmation"),
+            ("!instructions", "project rules in MOON.md"),
+            ("!log [file]", "tail a log file"),
+        ]),
+        ("MODEL & MODE", [
+            ("!model", "browse and switch models"),
+            ("!model search <q>", "search OpenRouter's catalog"),
+            ("!default <n>", "save a default model"),
+            ("!fusion on|off|auto", "planner + executor models"),
+            ("!agentic true/false", "multi-step fix loop"),
+            ("!autorun true/false", "run AI commands without asking"),
+            ("!security low|medium|high", "device access level"),
+            ("!searchmode true/false", "fetch links you paste"),
+            ("!websearch true/false", "let the model search (costs credits)"),
+            ("!cost", "token estimate and cost"),
+            ("!git", "branch, status, diff"),
+        ]),
+        ("HOUSEKEEPING", [
+            ("!sync [path]", "replace this Moon install from another folder"),
+            ("!clear", "clear conversation history"),
+            ("exit", "quit Moon"),
+        ]),
+    ]
+
+
 class Assistant:
     def __init__(self, workspace: str, security_mode: str | None = None, scope: str = "",
                  force_autorun: bool = False):
@@ -983,6 +1043,7 @@ class Assistant:
             key = user_input.strip().split(None, 1)[1].strip()
             return self._select_model_key(key)
         if low in ("!help","help","?"):       return self._help()
+        if low in ("!help all","help all"):   return self._help(full=True)
         if low in ("!tree","tree"):           return f"{DIM}{self.scanner.tree()}{RST}"
         if low in ("!clear","clear"):
             self.history.clear()
@@ -2053,48 +2114,18 @@ class Assistant:
         return f"{DIM}  [cancelled]{RST}"
 
     # ── Help ─────────────────────────────────────────────────────────────────────
-    def _help(self) -> str:
-        """Grouped, readable command list — no box-drawing overflow."""
-        groups = [
-            ("START HERE", [
-                ("!help", "show this list"),
-                ("!status", "model, security, folder, cost"),
-                ("!tree", "list project files"),
-                ("!folder [name|/]", "focus a subfolder, / = whole project"),
-                ("!read <file>", "print a file"),
-                ("!undo", "revert the last AI changes"),
-                ("!changes [n]", "recent changes from the log folder"),
-            ]),
-            ("BUILD & FIX", [
-                ("!test [target]", "run tests (or one test)"),
-                ("!analyse [path]", "find and fix bugs"),
-                ("!lint [path]", "lint code"),
-                ("!search <text>", "find text in the working folder"),
-                ("!run <cmd>", "run a shell command"),
-                ("!mkdir <dir>", "create a directory"),
-                ("!delete <file>", "delete with confirmation"),
-                ("!instructions", "project rules in MOON.md"),
-                ("!log [file]", "tail a log file"),
-            ]),
-            ("MODEL & MODE", [
-                ("!model", "browse and switch models"),
-                ("!model search <q>", "search OpenRouter's catalog"),
-                ("!default <n>", "save a default model"),
-                ("!fusion on|off|auto", "planner + executor models"),
-                ("!agentic true/false", "multi-step fix loop"),
-                ("!autorun true/false", "run AI commands without asking"),
-                ("!security low|medium|high", "device access level"),
-                ("!searchmode true/false", "fetch links you paste"),
-                ("!websearch true/false", "let the model search (costs credits)"),
-                ("!cost", "token estimate and cost"),
-                ("!git", "branch, status, diff"),
-            ]),
-            ("HOUSEKEEPING", [
-                ("!sync [path]", "replace this Moon install from another folder"),
-                ("!clear", "clear conversation history"),
-                ("exit", "quit Moon"),
-            ]),
-        ]
+    def _help(self, full: bool = False) -> str:
+        """Short help by default; `!help all` prints the full grouped list."""
+        groups = _help_groups()
+        if not full:
+            lines = [f"{OR}  Moon commands{RST}  {DIM}(!help all = everything){RST}", ""]
+            for cmd, desc in HELP_ESSENTIALS:
+                lines.append(f"  {WB}{cmd:<28}{RST}{DIM}{desc}{RST}")
+            lines += ["", f"{DIM}  Examples:{RST}"]
+            for example in HELP_EXAMPLES:
+                lines.append(f"  {DIM}·{RST} {WB}{example}{RST}")
+            lines += ["", f"{DIM}  Or just say what you want in plain English.{RST}"]
+            return "\n".join(lines)
         lines = [f"{OR}  Moon commands{RST}  {DIM}(a / alias works too){RST}", ""]
         for title, rows in groups:
             lines.append(f"{ACCENT}  {title}{RST}")

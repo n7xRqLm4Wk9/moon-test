@@ -51,12 +51,23 @@ class TestTerminalUi(unittest.TestCase):
         self.assertIn("!help", main.BANNER)
 
     def test_help_is_grouped_and_not_a_broken_box(self):
-        out = self.a._help()
+        out = self.a._help(full=True)
         self.assertIn("START HERE", out)
         self.assertIn("BUILD & FIX", out)
         self.assertIn("MODEL & MODE", out)
         self.assertNotIn("┌", out)
         self.assertIn("plain English", out)
+
+    def test_help_is_tiered_and_help_all_does_not_hit_the_model(self):
+        short = self.a.chat("!help")
+        self.assertLessEqual(len(short.splitlines()), 16)
+        self.assertIn("!help all", short)
+        self.assertIn("Examples:", short)
+        self.assertNotIn("MODEL & MODE", short)
+        full = self.a.chat("!help all")
+        self.assertIn("MODEL & MODE", full)
+        self.assertIn("!sync", full)
+        self.assertNotIn("Thinking", full)
 
     def test_welcome_is_shown_once_with_three_examples(self):
         store = FakeStore()
