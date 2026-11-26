@@ -1,4 +1,6 @@
 """The terminal UI should read like instructions, not internal jargon."""
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -13,8 +15,15 @@ from ai.assistant import Assistant  # noqa: E402
 
 
 class FakeStore:
+    def __init__(self):
+        self.settings = {}
+
     def get_setting(self, key, default=None):
-        return default
+        return self.settings.get(key, default)
+
+    def set_setting(self, key, value):
+        self.settings[key] = value
+        return True
 
     def last_project(self):
         return None
@@ -48,6 +57,32 @@ class TestTerminalUi(unittest.TestCase):
         self.assertIn("MODEL & MODE", out)
         self.assertNotIn("┌", out)
         self.assertIn("plain English", out)
+
+    def test_welcome_is_shown_once_with_three_examples(self):
+        store = FakeStore()
+        with contextlib.redirect_stdout(io.StringIO()) as first, \
+             patch.object(main, "SessionStore", lambda: store):
+            main.show_welcome_once()
+        self.assertIs(store.get_setting("seen_welcome"), True)
+        for example in main.WELCOME_EXAMPLES:
+            self.assertIn(example, first.getvalue())
+        self.assertEqual(len(main.WELCOME_EXAMPLES), 3)
+        with contextlib.redirect_stdout(io.StringIO()) as second, \
+             patch.object(main, "SessionStore", lambda: store):
+            main.show_welcome_once()
+        self.assertEqual(second.getvalue(), "")
+
+    def test_working_folder_hint_is_for_nonempty_projects_only(self):
+        with contextlib.redirect_stdout(io.StringIO()) as empty, \
+             patch.object(self.a.scanner, "count_files", return_value=0), \
+             patch("builtins.input", side_effect=AssertionError("unexpected prompt")):
+            main.show_working_folder(self.a)
+        self.assertNotIn("Enter = work on the whole project", empty.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as full, \
+             patch.object(self.a.scanner, "count_files", return_value=5):
+            main.show_working_folder(self.a)
+        self.assertIn("Enter = work on the whole project", full.getvalue())
+        self.assertIn("working folder", full.getvalue())
 
     def test_changes_command_points_at_log_folder(self):
         with patch.object(assistant_module, "recent_changes", lambda *a, **k: []):

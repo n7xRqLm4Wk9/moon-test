@@ -15,6 +15,12 @@ BANNER = f"""\
 {CY}  Moon{RST} {DIM}· AI Terminal IDE{RST}
 {DIM}  Say what you want changed. Type !help for commands.{RST}"""
 
+WELCOME_EXAMPLES = (
+    "add a function to utils.py that validates email addresses",
+    "fix the failing tests",
+    "what does this project do?",
+)
+
 # ── Required Python packages (all stdlib in Moon's case) ────────────────────────
 REQUIRED_PACKAGES = []  # Moon uses only stdlib — no pip packages required
 
@@ -75,12 +81,31 @@ def resolve_workspace(explicit: str | None) -> tuple[str, str]:
     return WORKSPACE_DIR, mode
 
 
+def show_welcome_once(store=None) -> None:
+    """One-time starter prompts. A persisted flag stops this becoming noise."""
+    store = store or SessionStore()
+    if store.get_setting("seen_welcome") is True:
+        return
+    print(f"{DIM}  try one of these:{RST}")
+    for i, example in enumerate(WELCOME_EXAMPLES, 1):
+        print(f"  {DIM}{i}.{RST} {WB}{example}{RST}")
+    print()
+    try:
+        store.set_setting("seen_welcome", True)
+    except Exception:
+        pass
+
+
 def show_working_folder(assistant) -> None:
     """Show the single folder Moon works in. No launch-time picker: the
     project folder is the default, and `!folder` is opt-in."""
     here = os.path.relpath(assistant.root, assistant.workspace)
     label = "the whole project" if here == "." else here
-    print(f"{DIM}  working folder: {WB}{label}{RST}  "
+    hint = ""
+    if here == "." and assistant.scanner.count_files() > 0:
+        # A beginner should never be asked to choose a scope at launch.
+        hint = f" {DIM}(Enter = work on the whole project){RST}"
+    print(f"{DIM}  working folder: {WB}{label}{RST}{hint}  "
           f"{DIM}(change with !folder, reset with !folder /){RST}")
 
 
@@ -310,8 +335,9 @@ def main():
     print(f"{DIM}  changes   : {WB}{ChangeLogger.LOG_DIR}{RST}")
     print(f"{DIM}  !changes shows recent activity · !help lists everything{RST}\n")
 
+    show_welcome_once()
     show_working_folder(assistant)
-    print(f"{DIM}  try: {WB}add a function to utils.py that validates email addresses{RST}\n")
+    print()
 
     while True:
         try:
