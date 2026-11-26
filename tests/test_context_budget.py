@@ -30,11 +30,12 @@ class TestCompactHistory(unittest.TestCase):
         short = compact_for_history(raw)
         self.assertIn("PLAN", short)
         self.assertIn("app.py", short)
-        self.assertIn("contents omitted: 100 lines", short)
-        self.assertIn("[diff omitted]", short)
-        self.assertIn("[diff omitted]", short)
+        self.assertIn("wrote app.py (100 lines)", short)
+        self.assertIn("[patched app.py]", short)
         self.assertIn("[code omitted: 1 lines]", short)
         self.assertNotIn("x = 1", short)
+        self.assertNotIn("<write_file", short)
+        self.assertLess(len(short), len(raw) / 5)
 
     def test_history_is_trimmed_in_whole_turn_pairs(self):
         a = Assistant.__new__(Assistant)

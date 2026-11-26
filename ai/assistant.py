@@ -56,10 +56,14 @@ def compact_for_history(text: str) -> str:
     """
     def _write(m: re.Match) -> str:
         lines = len(m.group(3).lstrip("\n").splitlines())
-        return f'{m.group(1)}[contents omitted: {lines} lines]{m.group(4)}'
+        return f'[wrote {m.group(2)} ({lines} lines)]'
+
+    def _diff(m: re.Match) -> str:
+        head = re.search(r'---\s+a/([^\n]+)', m.group(0))
+        return f'[patched {head.group(1).strip()}]' if head else '[patched file]'
 
     text = _WRITE_TAG_RE.sub(_write, text)
-    text = _DIFF_FENCE_RE.sub('```diff\n[diff omitted]\n```', text)
+    text = _DIFF_FENCE_RE.sub(_diff, text)
 
     def _fence(m: re.Match) -> str:
         lang = m.group(1) or ""
