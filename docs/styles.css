@@ -85,7 +85,9 @@ nav a:hover { color: #fff; }
 .nav-cta:hover { background: #fff; color: #000 !important; }
 
 /* ── hero ────────────────────────────────────────────────────────────── */
-.hero { position: relative; padding: clamp(70px, 11vw, 140px) 24px 90px; text-align: center; }
+/* The decorative orb is deliberately larger than narrow viewports; clip it to
+   the hero instead of letting it widen the document and create sideways scroll. */
+.hero { position: relative; overflow-x: clip; padding: clamp(70px, 11vw, 140px) 24px 90px; text-align: center; }
 .hero-inner { max-width: 980px; margin: 0 auto; position: relative; z-index: 2; }
 .orb {
   position: absolute; top: 2%; left: 50%; width: 620px; height: 620px;
