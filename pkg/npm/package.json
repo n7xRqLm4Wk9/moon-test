@@ -1,14 +1,36 @@
 {
   "name": "mooncode",
-  "version": "2.2.0",
-  "description": "Moon — AI terminal IDE for Termux. One command installs the launcher; Moon itself always runs the latest GitHub release.",
+  "version": "2.2.1",
+  "description": "Moon \u2014 AI terminal IDE for Termux. One command installs the launcher; Moon itself always runs the latest GitHub release.",
   "license": "MIT",
   "preferGlobal": true,
-  "bin": { "mooncode": "bin/mooncode" },
-  "files": ["bin/mooncode", "launch.py"],
-  "os": ["linux", "darwin", "android"],
-  "repository": { "type": "git", "url": "https://github.com/n7xRqLm4Wk9/moon-test.git" },
+  "bin": {
+    "mooncode": "bin/mooncode"
+  },
+  "files": [
+    "bin/mooncode",
+    "launch.py"
+  ],
+  "os": [
+    "linux",
+    "darwin",
+    "android"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/n7xRqLm4Wk9/moon-test.git"
+  },
   "homepage": "https://n7xrqlm4wk9.github.io/moon-test/",
-  "keywords": ["moon", "ai", "terminal", "termux", "cli", "openrouter", "coding-assistant"],
-  "engines": { "node": ">=14" }
+  "keywords": [
+    "moon",
+    "ai",
+    "terminal",
+    "termux",
+    "cli",
+    "openrouter",
+    "coding-assistant"
+  ],
+  "engines": {
+    "node": ">=14"
+  }
 }
