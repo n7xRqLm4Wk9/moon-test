@@ -66,7 +66,7 @@
         <ul class="version-notes">
           <li><strong>Auto-update check.</strong> Every <code>moon</code> launch does one cached GitHub check (max once per 24h). If a newer release exists you’re asked — <code>[Y/n]</code> — and Moon overlays the new version while keeping your <code>api_key.env</code>, session DB and change log. <code>MOON_NO_UPDATE_CHECK=1</code> disables it.</li>
           <li><strong><code>moon update</code>.</strong> Force a fresh check any time; updates only ever happen with your yes.</li>
-          <li><strong>Docs, minus the hardcoding.</strong> The site no longer says “2.0.0” everywhere — this page is the canonical download/version point.</li>
+          <li><strong>One canonical page for releases.</strong> Every version, its downloads and its notes — in one place.</li>
           <li>Includes everything in v2.0.0 below.</li>
         </ul>
         <div class="download-actions">
@@ -74,6 +74,29 @@
           <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.1.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
         </div>
         <code class="clone-line">git clone --branch v2.1.0 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+        <details class="version-details">
+          <summary class="version-toggle">What changed in v2.1.0 <span class="chev" aria-hidden="true">⌄</span></summary>
+          <div class="version-changes">
+            <div>
+              <h3>Added since v2.0.0</h3>
+              <ul>
+                <li>Consent-based auto-update: one cached GitHub check per launch (max once per 24h), asked <code>[Y/n]</code> before anything downloads</li>
+                <li><code>moon update</code> — force a fresh check any time</li>
+                <li><code>MOON_NO_UPDATE_CHECK=1</code> — opt out completely</li>
+                <li>This page — one canonical place for every release, its downloads and its notes</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Improved</h3>
+              <ul>
+                <li>Mobile layout: grid tracks now shrink below intrinsic content — no sideways scroll, no text clipped past the screen (verified 280–1920px)</li>
+                <li>Docs page: long install blocks scroll inside themselves instead of pushing off-screen</li>
+                <li>Security-mode copy matches the real commands (<code>!security low|medium|high</code>, medium default)</li>
+                <li>“Install Moon” buttons across the site go to this page</li>
+              </ul>
+            </div>
+          </div>
+        </details>
       </article>
 
       <article class="version-card reveal in" id="v200">
@@ -96,6 +119,29 @@
           <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.0.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
         </div>
         <code class="clone-line">git clone --branch v2.0.0 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+        <details class="version-details">
+          <summary class="version-toggle">What changed in v2.0.0 <span class="chev" aria-hidden="true">⌄</span></summary>
+          <div class="version-changes">
+            <div>
+              <h3>Added since v1.0.0</h3>
+              <ul>
+                <li>Observe → continue loop — command output feeds straight back to the model; no “continue” needed (up to 4 rounds per prompt)</li>
+                <li>Verified-on-disk receipts — saved files are re-opened and line counts are real, with <code>✓ verified on disk</code></li>
+                <li>Plan-only replies are automatically re-asked once — they can no longer silently end the turn</li>
+                <li>Commands run inside the active working folder (<code>!folder</code>), not the workspace root</li>
+                <li>Internal <code>PLAN:</code>/<code>ACTION:</code> scaffolding is hidden from displayed output</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Improved</h3>
+              <ul>
+                <li><code>!folder</code> focuses existing directories only — typed typos or command-like names can no longer create junk folders</li>
+                <li>The save receipt now reads files back instead of trusting an in-memory count</li>
+                <li>Failed builds surface the real error output to the model instead of a generic failure</li>
+              </ul>
+            </div>
+          </div>
+        </details>
       </article>
 
       <p class="download-footnote">Installing from source? <a href="docs.html#install">Per-platform install notes →</a> · Platforms: Termux &amp; Linux <span class="ok-text">Supported</span> · macOS <span class="warn-text">Untested</span> · Windows via WSL · A-Shell <span class="warn-text">Experimental</span></p>
