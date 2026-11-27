@@ -1,0 +1,16 @@
+#!/bin/sh
+# mooncode — thin wrapper; the real launcher is launch.py next to this.
+# Moon itself is Python stdlib — no pip packages, no node at runtime.
+SOURCE="$0"
+while [ -L "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  case "$SOURCE" in /*) ;; *) SOURCE="$DIR/$SOURCE" ;; esac
+done
+DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+PY="$(command -v python3 || command -v python)"
+if [ -z "$PY" ]; then
+  echo "mooncode: python3 not found — install it first (Termux: pkg install python)" >&2
+  exit 1
+fi
+exec "$PY" "$DIR/../launch.py" "$@"
