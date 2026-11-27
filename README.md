@@ -53,7 +53,14 @@ inside the active working folder.
 ### Option A — launcher (recommended)
 
 One permanent folder for your stuff; the app is fetched from GitHub on
-every release — no source to carry around:
+every release — no source to carry around. The launcher ships on npm:
+
+```bash
+npm install -g mooncode
+mooncode
+```
+
+(or grab it manually — same launcher either way:)
 
 ```bash
 mkdir -p ~/moon && cd ~/moon

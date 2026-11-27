@@ -103,6 +103,11 @@
           </div>
 
           <h3>Launcher install (recommended, Termux &amp; Linux)</h3>
+          <p>With node+npm on the device, the launcher <code>mooncode</code> is one command — needs Python 3.8+ underneath (Moon itself is pure Python stdlib):</p>
+          <pre class="docs-pre"><code>pkg install -y python nodejs   # Termux; skip what you already have
+npm install -g mooncode
+mooncode                       # fetches the latest release itself, then starts</code></pre>
+          <p>Without npm, grab the same launcher manually — one permanent folder for your stuff (key, sessions, logs), the app fetched from GitHub on every release:</p>
           <pre class="docs-pre"><code># 1. one permanent folder — this is YOURS (key, sessions, logs)
 mkdir -p ~/moon && cd ~/moon
 # 2. grab the ~9 KB launcher (once)
