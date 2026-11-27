@@ -4,10 +4,12 @@ A terminal AI coding assistant for Termux on Android. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
-**v2.0.0** — Text-mode observe→continue loop (command output feeds straight
-back to the model, no "continue" needed), plan-only replies are automatically
-re-asked, saved files are re-opened and line counts verified on disk, and
-`run_cmd` executes inside the active working folder.
+**v2.1.0** — Auto-update: each `moon` launch does one cached GitHub check per
+day and offers to update you (`[Y/n]`); your API key, session and change log
+survive. `moon update` forces a check; `MOON_NO_UPDATE_CHECK=1` disables it.
+**v2.0.0** — Observe→continue loop (no "continue" needed), plan-only replies
+are automatically re-asked, saved files verified on disk, `run_cmd` executes
+inside the active working folder.
 
 ```
   ┌──────────────────────────┐

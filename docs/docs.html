@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Moon v2.0.0 — Documentation</title>
-  <meta name="description" content="Moon v2.0.0 documentation: what's new, per-platform install (Termux, Linux, macOS, Windows Terminal, A-Shell), security modes, commands, change log and ZIP download.">
+  <title>Moon — Documentation</title>
+  <meta name="description" content="Moon documentation: what's new, per-platform install (Termux, Linux, macOS, Windows Terminal, A-Shell), security modes, commands, change log and ZIP download.">
   <meta name="theme-color" content="#060607">
-  <meta property="og:title" content="Moon v2.0.0 — Documentation">
-  <meta property="og:description" content="Everything about Moon v2.0.0: install on Termux, Linux, macOS, Windows Terminal and A-Shell; security modes; commands; change log.">
+  <meta property="og:title" content="Moon — Documentation">
+  <meta property="og:description" content="Everything about Moon: install on Termux, Linux, macOS, Windows Terminal and A-Shell; security modes; commands; change log; downloads.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://n7xrqlm4wk9.github.io/moon-test/docs.html">
   <meta property="og:image" content="https://n7xrqlm4wk9.github.io/moon-test/og.jpg">
@@ -36,7 +36,7 @@
       <nav class="nav" id="nav" aria-label="Primary">
         <a href="index.html">Home</a>
         <a href="index.html#demo">Demo</a>
-        <a href="#download">Download</a>
+        <a href="versions.html">Versions</a>
         <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
       <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Toggle menu">
@@ -47,27 +47,32 @@
 
   <main class="docs-main">
     <div class="container docs-hero">
-      <p class="kicker reveal in"><span class="kicker-num">v2.0.0</span>DOCUMENTATION</p>
-      <h1 class="docs-title">Moon <span class="grad">v2.0.0</span></h1>
-      <p class="lede">An open-source AI terminal IDE. Plain English in — verified files out, with a receipt for everything. This page documents the current release.</p>
+      <p class="kicker reveal in"><span class="kicker-num">DOCS</span>DOCUMENTATION</p>
+      <h1 class="docs-title">Moon <span class="grad">docs</span></h1>
+      <p class="lede">An open-source AI terminal IDE. Plain English in — verified files out, with a receipt for everything. This page documents the current release. Looking for a specific version? <a href="versions.html" class="inline-link">Versions &amp; downloads →</a></p>
     </div>
 
     <div class="container docs-layout">
       <aside class="docs-toc" aria-label="On this page">
         <p class="docs-toc-title">ON THIS PAGE</p>
-        <a href="#whats-new">What’s new in 2.0.0</a>
+        <a href="#whats-new">What’s new</a>
         <a href="#install">Install &amp; platforms</a>
         <a href="#security">Security modes</a>
         <a href="#commands">Command reference</a>
         <a href="#changelog">Change log &amp; undo</a>
         <a href="#troubleshooting">Troubleshooting</a>
-        <a href="#download">Download v2.0.0</a>
+        <a href="versions.html">All versions →</a>
       </aside>
 
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal in">
-          <h2>What’s new in 2.0.0</h2>
+          <h2>What’s new in 2.1.0</h2>
+          <ul>
+            <li><strong>Auto-update check.</strong> One cached GitHub check per day at <code>moon</code> launch; if a newer release exists you’re asked <code>[Y/n]</code> before anything downloads. Your <code>api_key.env</code>, session DB and change log survive the update. <code>MOON_NO_UPDATE_CHECK=1</code> disables it; <code>moon update</code> forces a check.</li>
+            <li><strong>Versions page.</strong> Downloads and release notes now live in one place instead of being hardcoded everywhere.</li>
+          </ul>
+          <h3>Earlier in 2.0.0</h3>
           <ul>
             <li><strong>Observe → continue loop.</strong> After Moon runs a command, the output is fed straight back to the model and it finishes the work — no more typing <code>continue</code>. Up to 4 rounds per prompt.</li>
             <li><strong>Verified on disk.</strong> The file receipt re-opens every saved file and reports the <em>actual</em> line count, with <code>✓ verified on disk</code> when all files check out.</li>
@@ -92,8 +97,8 @@
           </div>
 
           <h3>Standard install (Termux &amp; Linux)</h3>
-          <pre class="docs-pre"><code># 1. get the v2.0.0 source (see Download below)
-unzip moon-test-2.0.0.zip && cd moon-test-2.0.0
+          <pre class="docs-pre"><code># 1. get the source (see versions.html for v2.1.0 / v2.0.0)
+unzip moon-test-2.1.0.zip && cd moon-test-2.1.0
 # 2. install
 ./install.sh</code></pre>
           <p>The installer will: install Python if missing → on Termux, offer shared-storage access → ask for your OpenRouter API key (skip with <code>moon setup</code> later; free models work without payment — get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>) → add <code>moon</code> and <code>runm</code> aliases to your shell config.</p>
@@ -174,24 +179,13 @@ moon doctor</code></pre>
         </section>
 
         <section id="download" class="docs-section reveal in">
-          <h2>Download v2.0.0</h2>
-          <div class="download-grid download-grid-docs">
-            <div class="download-card">
-              <p class="download-tag">RECOMMENDED</p>
-              <h3>Source ZIP</h3>
-              <p>The exact v2.0.0 tag from GitHub. Unzip anywhere, run <code>./install.sh</code>.</p>
-              <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.0.0.zip">Download moon-v2.0.0.zip <span aria-hidden="true">↓</span></a>
-              <span class="download-meta">≈ 222 KB · MIT · source</span>
-            </div>
-            <div class="download-card">
-              <p class="download-tag">OR CLONE</p>
-              <h3>git clone</h3>
-              <pre class="docs-pre"><code>git clone --branch v2.0.0 --depth 1 \
-  https://github.com/n7xRqLm4Wk9/moon-test.git</code></pre>
-              <a class="text-link" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.0.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">→</span></a>
-            </div>
+          <h2>Download</h2>
+          <p>Pick the release you want — both live on the versions page, with ZIPs, clone commands and release notes:</p>
+          <div class="download-actions">
+            <a class="btn btn-primary" href="versions.html">All versions &amp; downloads <span aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/latest" target="_blank" rel="noopener">Latest release <span aria-hidden="true">↗</span></a>
           </div>
-          <p class="docs-note">Verify what you downloaded: <code>cd moon-test && grep APP_VERSION config/settings.py</code> — it should print <strong>2.0.0</strong>.</p>
+          <p class="docs-note">Verify what you downloaded: <code>cd moon-test && grep APP_VERSION config/settings.py</code>. Since v2.1.0, Moon also checks GitHub for a newer release once per day at launch — you rarely need to re-download by hand.</p>
         </section>
 
       </article>
@@ -201,10 +195,10 @@ moon doctor</code></pre>
   <footer>
     <div class="container foot-inner">
       <a class="brand" href="index.html"><span class="brand-name">MOON</span></a>
-      <p>Moon v2.0.0 · Open source · MIT · Built for Termux</p>
+      <p>Open source · MIT · Built for Termux</p>
       <div class="foot-links">
         <a href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">Repository ↗</a>
-        <a href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.0.0" target="_blank" rel="noopener">v2.0.0 ↗</a>
+        <a href="versions.html">Versions</a>
       </div>
     </div>
   </footer>

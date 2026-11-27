@@ -457,3 +457,30 @@ footer .brand-name { font-size: 12px; }
 @media (max-width: 700px) {
   .docs-hero .lede { font-size: 16px; }
 }
+
+/* ── versions page ─────────────────────────────────────────────────── */
+.inline-link { color: #fff; border-bottom: 1px solid var(--line-strong); }
+.inline-link:hover { color: #fff; border-bottom-color: #fff; }
+.ok-text { color: var(--ok); }
+.warn-text { color: #d8d8d8; }
+.version-list { display: grid; gap: 18px; max-width: 880px; padding-bottom: clamp(72px, 9vw, 110px); }
+.version-card {
+  border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  padding: clamp(22px, 4vw, 34px); display: flex; flex-direction: column; gap: 14px;
+}
+.version-latest { border-color: rgba(74,222,128,.45); box-shadow: 0 0 80px rgba(74,222,128,.05); }
+.version-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.version-number { margin: 0; font: 700 clamp(28px, 5vw, 44px)/1 var(--mono); letter-spacing: -.04em; }
+.version-date { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; }
+.version-title { margin: 0; font-size: clamp(19px, 2.6vw, 26px); letter-spacing: -.03em; }
+.version-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: #c9c9cd; font-size: 13.5px; line-height: 1.65; }
+.version-notes li { padding-left: 20px; position: relative; }
+.version-notes li::before { content: "✦"; position: absolute; left: 0; color: var(--dim); font-size: 11px; top: 2px; }
+.version-notes strong { color: #fff; font-weight: 600; }
+.download-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+.version-card .clone-line { margin-top: 2px; }
+@media (max-width: 700px) {
+  .version-head { flex-direction: column; }
+  .download-actions .btn { width: 100%; justify-content: center; }
+}

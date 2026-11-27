@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Moon — Versions &amp; Downloads</title>
+  <meta name="description" content="Every Moon release in one place: v2.1.0 (latest, with GitHub-powered auto-update) and v2.0.0. Source ZIPs, git clone commands and release notes.">
+  <meta name="theme-color" content="#060607">
+  <meta property="og:title" content="Moon — Versions &amp; Downloads">
+  <meta property="og:description" content="Download Moon v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://n7xrqlm4wk9.github.io/moon-test/versions.html">
+  <meta property="og:image" content="https://n7xrqlm4wk9.github.io/moon-test/og.jpg">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060607'/%3E%3Cpath d='M41 10a24 24 0 1 0 13 38A21 21 0 0 1 41 10Z' fill='%23f5f5f5'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="script.js" defer></script>
+</head>
+<body class="docs-page">
+  <div class="ambient" aria-hidden="true">
+    <div class="ambient-grid"></div>
+    <div class="ambient-glow"></div>
+  </div>
+
+  <header class="site-header scrolled" id="header">
+    <div class="header-inner">
+      <a class="brand" href="index.html" aria-label="Moon home">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+          <path d="M22.6 3.2A15 15 0 1 0 29 24.4 12.6 12.6 0 0 1 22.6 3.2Z" fill="#f5f5f5"/>
+        </svg>
+        <span class="brand-name">MOON</span>
+        <span class="brand-tag">AI TERMINAL IDE</span>
+      </a>
+      <nav class="nav" id="nav" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a href="#v210">v2.1.0</a>
+        <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Toggle menu">
+        <span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="docs-main">
+    <div class="container docs-hero">
+      <p class="kicker reveal in"><span class="kicker-num">⇓</span>VERSIONS</p>
+      <h1 class="docs-title">Every release,<br><span class="grad">one place.</span></h1>
+      <p class="lede">Two ways to stay current: grab any version below, or let Moon check GitHub itself — since v2.1.0, each launch does one cached check per day and offers to update you.</p>
+    </div>
+
+    <div class="container version-list">
+
+      <article class="version-card version-latest reveal in" id="v210">
+        <div class="version-head">
+          <div>
+            <p class="version-number">v2.1.0</p>
+            <p class="version-date">Latest release · this is what ships on this site</p>
+          </div>
+          <span class="pill pill-ok">LATEST</span>
+        </div>
+        <h2 class="version-title">The self-updating release</h2>
+        <ul class="version-notes">
+          <li><strong>Auto-update check.</strong> Every <code>moon</code> launch does one cached GitHub check (max once per 24h). If a newer release exists you’re asked — <code>[Y/n]</code> — and Moon overlays the new version while keeping your <code>api_key.env</code>, session DB and change log. <code>MOON_NO_UPDATE_CHECK=1</code> disables it.</li>
+          <li><strong><code>moon update</code>.</strong> Force a fresh check any time; updates only ever happen with your yes.</li>
+          <li><strong>Docs, minus the hardcoding.</strong> The site no longer says “2.0.0” everywhere — this page is the canonical download/version point.</li>
+          <li>Includes everything in v2.0.0 below.</li>
+        </ul>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.1.0.zip">Download moon-v2.1.0.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.1.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <code class="clone-line">git clone --branch v2.1.0 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+      </article>
+
+      <article class="version-card reveal in" id="v200">
+        <div class="version-head">
+          <div>
+            <p class="version-number">v2.0.0</p>
+            <p class="version-date">November 2026 · the reliability release</p>
+          </div>
+          <span class="pill pill-warn">PREVIOUS</span>
+        </div>
+        <h2 class="version-title">Observe → continue, verified receipts</h2>
+        <ul class="version-notes">
+          <li>Text-mode observe→continue loop: command output feeds straight back to the model — no “continue” (up to 4 rounds per prompt).</li>
+          <li>Saved files are re-opened from disk; receipts report actual line counts with <code>✓ verified on disk</code>.</li>
+          <li>Plan-only replies are automatically re-asked once. Commands run inside the active working folder.</li>
+          <li><code>!folder</code> can no longer create junk directories from typos or command-like names.</li>
+        </ul>
+        <div class="download-actions">
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.0.0.zip">Download moon-v2.0.0.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.0.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <code class="clone-line">git clone --branch v2.0.0 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+      </article>
+
+      <p class="download-footnote">Installing from source? <a href="docs.html#install">Per-platform install notes →</a> · Platforms: Termux &amp; Linux <span class="ok-text">Supported</span> · macOS <span class="warn-text">Untested</span> · Windows via WSL · A-Shell <span class="warn-text">Experimental</span></p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container foot-inner">
+      <a class="brand" href="index.html"><span class="brand-name">MOON</span></a>
+      <p>Open source · MIT · Built for Termux</p>
+      <div class="foot-links">
+        <a href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">Repository ↗</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

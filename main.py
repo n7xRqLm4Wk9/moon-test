@@ -88,6 +88,7 @@ def parse_args():
     sub = p.add_subparsers(dest="subcommand")
     sub.add_parser("setup", help="Interactive setup: configure API key and test connection")
     sub.add_parser("doctor", help="Diagnose: check API key, connection, packages, files")
+    sub.add_parser("update", help="Check GitHub for a newer Moon and install it (asks first)")
     return p.parse_args()
 
 
@@ -336,6 +337,18 @@ def main():
     if args.subcommand == "doctor":
         run_doctor()
         return
+    if args.subcommand == "update":
+        from core import updater
+        sys.exit(updater.force_update())
+
+    # Auto-update: one cached GitHub check per day. Silent, non-blocking,
+    # consent-based — MOON_NO_UPDATE_CHECK=1 disables it entirely.
+    try:
+        from core import updater
+        if updater.maybe_prompt() == "updated":
+            os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
+    except Exception:
+        pass
 
     # First-launch: run setup automatically
     if is_first_launch():
