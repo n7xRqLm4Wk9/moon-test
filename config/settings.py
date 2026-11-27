@@ -6,10 +6,17 @@ import os
 
 MOON_ROOT = os.path.dirname(os.path.dirname(__file__))
 
+# State home — everything that belongs to the person rather than the code:
+# config/api_key.env, config/session.db, logs/, the update-check cache and
+# the default workspace/sandbox fallbacks. Defaults to MOON_ROOT (classic
+# install keeps one folder); `moon`'s launcher sets MOON_HOME so the app
+# source can live in a throwaway, versioned runtime cache while state stays.
+MOON_HOME = os.environ.get("MOON_HOME") or MOON_ROOT
+
 # Workspace path (override via env var) — used when security mode is LOW
 WORKSPACE_DIR = os.environ.get(
     "MOON_WORKSPACE",
-    os.path.join(MOON_ROOT, "workspace"),
+    os.path.join(MOON_HOME, "workspace"),
 )
 
 # ── Security modes ──────────────────────────────────────────────────────────
@@ -42,7 +49,7 @@ def _find_or_create_sandbox() -> str:
             except Exception:
                 continue
     # Fallback (e.g. non-Android dev env): keep it inside the project
-    cand = os.path.join(MOON_ROOT, SANDBOX_DIR_NAME)
+    cand = os.path.join(MOON_HOME, SANDBOX_DIR_NAME)
     os.makedirs(cand, exist_ok=True)
     return cand
 
@@ -108,4 +115,4 @@ DEFAULT_TEMPERATURE = 0.2
 # UI
 PROMPT_SYMBOL = "▶ "
 APP_NAME = "Moon"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"

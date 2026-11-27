@@ -160,7 +160,8 @@ def run_setup():
     print(f"{CY}  └{'─'*48}┘{RST}\n")
 
     moon_root = os.path.dirname(os.path.abspath(__file__))
-    env_path = os.path.join(moon_root, "config", "api_key.env")
+    moon_home = os.environ.get("MOON_HOME") or moon_root
+    env_path = os.path.join(moon_home, "config", "api_key.env")
 
     # Check if key already exists
     _load_env_file()

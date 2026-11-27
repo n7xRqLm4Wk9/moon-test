@@ -24,17 +24,23 @@ from io import BytesIO
 
 MOON_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Where person-owned state lives — same contract as config.settings:
+# defaults to the install root, overridable via MOON_HOME (the launcher
+# sets it). Only the 24h update-check cache honors this; the overlay
+# target stays the install root on purpose.
+MOON_HOME = os.environ.get("MOON_HOME") or MOON_ROOT
+
 try:
     from config.settings import APP_VERSION
 except Exception:  # updater must never take Moon down
-    APP_VERSION = "2.1.0"
+    APP_VERSION = "2.2.0"
 
 REPO = "n7xRqLm4Wk9/moon-test"
 RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ZIP_URL = f"https://codeload.github.com/{REPO}/zip/refs/tags/{{tag}}"
 UA = "moon-updater"
 
-CACHE_PATH = os.path.join(MOON_ROOT, "config", "update_check.json")
+CACHE_PATH = os.path.join(MOON_HOME, "config", "update_check.json")
 CHECK_INTERVAL = 24 * 3600
 
 # Paths (relative to install root) that belong to the person, not to Moon.

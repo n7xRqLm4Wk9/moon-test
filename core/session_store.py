@@ -48,7 +48,8 @@ class SessionStoreError(Exception):
 # inside the workspace (which may be on /sdcard and is meant for
 # project files the user/AI manage directly, not internal app state).
 DEFAULT_DB_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    os.environ.get("MOON_HOME")
+    or os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "config", "session.db",
 )
 

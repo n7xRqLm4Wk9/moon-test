@@ -16,9 +16,9 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 
-from config.settings import MOON_ROOT
+from config.settings import MOON_HOME
 
-LOG_DIR = os.path.join(MOON_ROOT, "logs")
+LOG_DIR = os.path.join(MOON_HOME, "logs")
 _LOCK = threading.RLock()
 
 try:

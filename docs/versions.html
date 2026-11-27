@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moon — Versions &amp; Downloads</title>
-  <meta name="description" content="Every Moon release in one place: v2.1.0 (latest, with GitHub-powered auto-update) and v2.0.0. Source ZIPs, git clone commands and release notes.">
+  <meta name="description" content="Every Moon release in one place: v2.2.0 (latest, Moon-from-GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
   <meta name="theme-color" content="#060607">
   <meta property="og:title" content="Moon — Versions &amp; Downloads">
-  <meta property="og:description" content="Download Moon v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
+  <meta property="og:description" content="Download Moon v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://n7xrqlm4wk9.github.io/moon-test/versions.html">
   <meta property="og:image" content="https://n7xrqlm4wk9.github.io/moon-test/og.jpg">
@@ -36,6 +36,7 @@
       <nav class="nav" id="nav" aria-label="Primary">
         <a href="index.html">Home</a>
         <a href="docs.html">Docs</a>
+        <a href="#v220">v2.2.0</a>
         <a href="#v210">v2.1.0</a>
         <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
@@ -49,18 +50,63 @@
     <div class="container docs-hero">
       <p class="kicker reveal in"><span class="kicker-num">⇓</span>VERSIONS</p>
       <h1 class="docs-title">Every release,<br><span class="grad">one place.</span></h1>
-      <p class="lede">Two ways to stay current: grab any version below, or let Moon check GitHub itself — since v2.1.0, each launch does one cached check per day and offers to update you.</p>
+      <p class="lede">Two ways to stay current: grab any version below, or let Moon check GitHub itself — since v2.1.0 each launch does one cached check per day; v2.2.0 adds a fetch-on-demand launcher that runs Moon straight from the latest release.</p>
     </div>
 
     <div class="container version-list">
 
-      <article class="version-card version-latest reveal in" id="v210">
+      <article class="version-card version-latest reveal in" id="v220">
         <div class="version-head">
           <div>
-            <p class="version-number">v2.1.0</p>
+            <p class="version-number">v2.2.0</p>
             <p class="version-date">Latest release · this is what ships on this site</p>
           </div>
           <span class="pill pill-ok">LATEST</span>
+        </div>
+        <h2 class="version-title">Moon from GitHub — no source required</h2>
+        <ul class="version-notes">
+          <li><strong><code>launch.py</code> launcher.</strong> A ~9 KB script that fetches the latest release from GitHub at invocation and runs it — the app source never lives in your folder again. Use <code>alias moon='python3 $HOME/moon/launch.py'</code>.</li>
+          <li><strong><code>MOON_HOME</code> state root.</strong> Your API key, sessions, change log, logs and workspace all live in one permanent folder (default <code>~/.moon</code>; point it at your old <code>~/moon</code> to reuse your saved key). Versioned runtimes cache separately under <code>.runtime/</code>.</li>
+          <li><strong>Offline-safe.</strong> No network? The launcher falls back to the newest release already cached on disk. <code>MOON_TAG=v2.2.0</code> pins a version; <code>MOON_NO_UPDATE_CHECK=1</code> runs cache-only.</li>
+          <li>Classic installs (folder + <code>./install.sh</code>) are fully supported as before — <code>MOON_HOME</code> unset changes nothing. ZIPs below stay the source of truth for manual installs.</li>
+        </ul>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.2.0.zip">Download moon-v2.2.0.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.2.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <code class="clone-line">git clone --branch v2.2.0 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+        <details class="version-details">
+          <summary class="version-toggle">What changed in v2.2.0 <span class="chev" aria-hidden="true">⌄</span></summary>
+          <div class="version-changes">
+            <div>
+              <h3>Added since v2.1.0</h3>
+              <ul>
+                <li><code>launch.py</code> — run Moon straight from the latest GitHub release; ~9 KB, stdlib-only</li>
+                <li><code>MOON_HOME</code> — re-roots every piece of person-owned state (key, DB, logs, workspace) independent of where the code lives</li>
+                <li><code>MOON_RUNTIME</code> / <code>MOON_TAG</code> — relocate the runtime cache, or pin a release</li>
+                <li>Versioned runtime cache keeps the 2 newest releases, auto-prunes the rest, verified on every fetch</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Improved</h3>
+              <ul>
+                <li>State/code split: app updates never touch your key, sessions or change log</li>
+                <li>Offline launches keep working from the cached runtime instead of failing</li>
+                <li>Zero behavior change for classic folder installs (MOON_HOME defaults to the install root)</li>
+                <li>23 new launcher + state-root tests (209 total)</li>
+              </ul>
+            </div>
+          </div>
+        </details>
+      </article>
+
+      <article class="version-card reveal in" id="v210">
+        <div class="version-head">
+          <div>
+            <p class="version-number">v2.1.0</p>
+            <p class="version-date">November 2026 · the self-updating release</p>
+          </div>
+          <span class="pill pill-warn">PREVIOUS</span>
         </div>
         <h2 class="version-title">The self-updating release</h2>
         <ul class="version-notes">
@@ -70,7 +116,7 @@
           <li>Includes everything in v2.0.0 below.</li>
         </ul>
         <div class="download-actions">
-          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.1.0.zip">Download moon-v2.1.0.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.1.0.zip">Download moon-v2.1.0.zip <span aria-hidden="true">↓</span></a>
           <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.1.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
         </div>
         <code class="clone-line">git clone --branch v2.1.0 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>

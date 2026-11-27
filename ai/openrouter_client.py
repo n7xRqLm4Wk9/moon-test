@@ -80,7 +80,11 @@ KEYS = {
 }
 
 def _load_env_file():
-    env_path = os.path.join(os.path.dirname(__file__), "..", "config", "api_key.env")
+    env_path = os.path.join(
+        os.environ.get("MOON_HOME")
+        or os.path.join(os.path.dirname(__file__), ".."),
+        "config", "api_key.env",
+    )
     if not os.path.exists(env_path): return
     with open(env_path) as f:
         for line in f:

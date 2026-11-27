@@ -67,7 +67,13 @@
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal in">
-          <h2>What’s new in 2.1.0</h2>
+          <h2>What’s new in 2.2.0</h2>
+          <ul>
+            <li><strong><code>launch.py</code> — Moon from GitHub, no source required.</strong> A ~9 KB launcher fetches the latest release at invocation and runs it. Your folder keeps only what belongs to you (key, sessions, logs) — the app source caches separately under <code>.runtime/</code>, two releases at a time, verified on every fetch.</li>
+            <li><strong><code>MOON_HOME</code> state root.</strong> Re-roots every person-owned path (api key, session DB, change log, workspace, update-check cache). Unset = today’s behavior, byte for byte.</li>
+            <li><strong>Offline-safe.</strong> No network → the launcher starts the newest cached release instead of dying. <code>MOON_TAG=v2.2.0</code> pins; <code>MOON_NO_UPDATE_CHECK=1</code> runs cache-only.</li>
+          </ul>
+          <h3>Earlier in 2.1.0</h3>
           <ul>
             <li><strong>Auto-update check.</strong> One cached GitHub check per day at <code>moon</code> launch; if a newer release exists you’re asked <code>[Y/n]</code> before anything downloads. Your <code>api_key.env</code>, session DB and change log survive the update. <code>MOON_NO_UPDATE_CHECK=1</code> disables it; <code>moon update</code> forces a check.</li>
             <li><strong>Versions page.</strong> Downloads and release notes now live in one place instead of being hardcoded everywhere.</li>
@@ -85,7 +91,7 @@
 
         <section id="install" class="docs-section reveal in">
           <h2>Install &amp; platforms</h2>
-          <p>Moon is Python stdlib only — nothing to compile, no pip packages. Every install path is: get the source, run <code>./install.sh</code> from inside it, restart your shell, type <code>moon</code>.</p>
+          <p>Moon is Python stdlib only — nothing to compile, no pip packages. Two install paths: the <strong>launcher</strong> (recommended — runs Moon straight from GitHub releases) or a <strong>classic source checkout</strong> with <code>./install.sh</code>.</p>
 
           <div class="platform-table" role="table" aria-label="Platform support and install notes">
             <div class="platform-row platform-head" role="row"><span role="columnheader">Platform</span><span role="columnheader">Status</span><span role="columnheader">Notes</span></div>
@@ -96,9 +102,21 @@
             <div class="platform-row" role="row"><span><strong>Apple A-Shell · iOS</strong></span><span><span class="pill pill-exp">Experimental</span></span><span>Not officially supported yet. Needs a CPython 3.8+ runtime available inside A-Shell, and the <code>termux-setup-storage</code> step does not exist there — storage permissions differ per app. Expect rough edges.</span></div>
           </div>
 
-          <h3>Standard install (Termux &amp; Linux)</h3>
-          <pre class="docs-pre"><code># 1. get the source (see versions.html for v2.1.0 / v2.0.0)
-unzip moon-test-2.1.0.zip && cd moon-test-2.1.0
+          <h3>Launcher install (recommended, Termux &amp; Linux)</h3>
+          <pre class="docs-pre"><code># 1. one permanent folder — this is YOURS (key, sessions, logs)
+mkdir -p ~/moon && cd ~/moon
+# 2. grab the ~9 KB launcher (once)
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.2.0/launch.py
+# 3. point the alias at it
+echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
+source ~/.bashrc
+# 4. go — it fetches the latest release itself
+moon</code></pre>
+          <p class="docs-note">Already have a classic install? Point <code>MOON_HOME</code> at it (<code>export MOON_HOME=$HOME/moon</code> in your shell config before the alias) and your saved key, sessions and logs are reused untouched — the source just stops mattering. Want the app gone from that folder entirely? After one successful launch from the new setup, delete the old source; the runtime cache is self-managed (2 newest releases kept).</p>
+
+          <h3>Classic install (Termux &amp; Linux)</h3>
+          <pre class="docs-pre"><code># 1. get the source (see versions.html for v2.2.0 / v2.1.0 / v2.0.0)
+unzip moon-test-2.2.0.zip && cd moon-test-2.2.0
 # 2. install
 ./install.sh</code></pre>
           <p>The installer will: install Python if missing → on Termux, offer shared-storage access → ask for your OpenRouter API key (skip with <code>moon setup</code> later; free models work without payment — get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>) → add <code>moon</code> and <code>runm</code> aliases to your shell config.</p>
@@ -180,12 +198,12 @@ moon doctor</code></pre>
 
         <section id="download" class="docs-section reveal in">
           <h2>Download</h2>
-          <p>Pick the release you want — both live on the versions page, with ZIPs, clone commands and release notes:</p>
+          <p>Pick the release you want — all live on the versions page, with ZIPs, clone commands and release notes:</p>
           <div class="download-actions">
             <a class="btn btn-primary" href="versions.html">All versions &amp; downloads <span aria-hidden="true">→</span></a>
             <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/latest" target="_blank" rel="noopener">Latest release <span aria-hidden="true">↗</span></a>
           </div>
-          <p class="docs-note">Verify what you downloaded: <code>cd moon-test && grep APP_VERSION config/settings.py</code>. Since v2.1.0, Moon also checks GitHub for a newer release once per day at launch — you rarely need to re-download by hand.</p>
+          <p class="docs-note">Verify what you downloaded: <code>cd moon-test && grep APP_VERSION config/settings.py</code>. Classic installs also check GitHub once per day at launch; launcher installs always run the latest release.</p>
         </section>
 
       </article>

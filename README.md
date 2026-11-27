@@ -4,6 +4,11 @@ A terminal AI coding assistant for Termux on Android. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
+**v2.2.0** — `launch.py`, a ~9 KB launcher that fetches the latest release
+from GitHub at invocation and runs it — the app source never lives in your
+folder again. `MOON_HOME` re-roots all state (key, sessions, logs, workspace);
+offline launches fall back to the newest cached release. Classic folder
+installs are unchanged (`MOON_HOME` unset = today's behavior).
 **v2.1.0** — Auto-update: each `moon` launch does one cached GitHub check per
 day and offers to update you (`[Y/n]`); your API key, session and change log
 survive. `moon update` forces a check; `MOON_NO_UPDATE_CHECK=1` disables it.
@@ -44,6 +49,29 @@ inside the active working folder.
   bring your own OpenAI/Anthropic/Gemini/custom API key
 
 ## Install (Termux or Linux)
+
+### Option A — launcher (recommended)
+
+One permanent folder for your stuff; the app is fetched from GitHub on
+every release — no source to carry around:
+
+```bash
+mkdir -p ~/moon && cd ~/moon
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.2.0/launch.py
+echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
+source ~/.bashrc
+moon                    # fetches the latest release itself, then starts
+```
+
+`~/moon` holds only *your* things: `config/api_key.env`, `session.db`,
+`logs/`. The code caches separately under `~/moon/.runtime/<tag>/`
+(2 newest releases kept, verified on every fetch). Already have a classic
+install? `export MOON_HOME=$HOME/moon` reuses your saved key, sessions and
+logs — nothing migrates. `MOON_NO_UPDATE_CHECK=1` runs cache-only;
+`MOON_TAG=v2.2.0` pins a release; offline starts fall back to the newest
+cached release.
+
+### Option B — classic install
 
 Get the Moon folder onto your device (unzip it, or `git clone` your own
 fork) and run the installer **from inside it**:
