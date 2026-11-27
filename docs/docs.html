@@ -67,7 +67,12 @@
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal in">
-          <h2>What’s new in 2.2.0</h2>
+          <h2>What’s new in 2.2.1</h2>
+          <ul>
+            <li><strong>The CLI shows which Moon it is.</strong> Banner and <code>moon doctor</code> read <code>Moon · AI Terminal IDE · v2.2.1</code>.</li>
+            <li><strong><code>npm install -g mooncode</code> is live.</strong> The launcher as a one-command global install; always fetches the latest release at run time.</li>
+          </ul>
+          <h3>Earlier in 2.2.0</h3>
           <ul>
             <li><strong><code>launch.py</code> — Moon from GitHub, no source required.</strong> A ~9 KB launcher fetches the latest release at invocation and runs it. Your folder keeps only what belongs to you (key, sessions, logs) — the app source caches separately under <code>.runtime/</code>, two releases at a time, verified on every fetch.</li>
             <li><strong><code>MOON_HOME</code> state root.</strong> Re-roots every person-owned path (api key, session DB, change log, workspace, update-check cache). Unset = today’s behavior, byte for byte.</li>

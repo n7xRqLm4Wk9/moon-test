@@ -4,6 +4,8 @@ A terminal AI coding assistant for Termux on Android. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
+**v2.2.1** — The CLI now shows which Moon it is (banner + doctor); the
+launcher ships on npm as `mooncode` (`npm install -g mooncode`).
 **v2.2.0** — `launch.py`, a ~9 KB launcher that fetches the latest release
 from GitHub at invocation and runs it — the app source never lives in your
 folder again. `MOON_HOME` re-roots all state (key, sessions, logs, workspace);

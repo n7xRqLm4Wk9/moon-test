@@ -3,7 +3,7 @@ from __future__ import annotations  # keep PEP 604/585 annotations 3.8-safe
 import sys, os, argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from config.settings import WORKSPACE_DIR, load_security_mode, _find_or_create_sandbox, storage_reachable
+from config.settings import WORKSPACE_DIR, load_security_mode, _find_or_create_sandbox, storage_reachable, APP_VERSION
 from ai.assistant import Assistant
 from ai.router import get_active_label
 from ai.openrouter_client import test_connection, _load_env_file, ModelUnavailableError
@@ -12,7 +12,7 @@ from core.change_logger import ChangeLogger
 from core.theme import ACCENT as CY, DIM, TEXT as WB, ACCENT as OR, OK as GRN, ERR as RED, WARN as YL, RST
 
 BANNER = f"""\
-{CY}  Moon{RST} {DIM}· AI Terminal IDE{RST}
+{CY}  Moon{RST} {DIM}· AI Terminal IDE · v{APP_VERSION}{RST}
 {DIM}  Say what you want changed. Type !help for commands.{RST}"""
 
 WELCOME_EXAMPLES = (
