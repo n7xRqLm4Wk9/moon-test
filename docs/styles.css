@@ -25,7 +25,7 @@ body {
   color: var(--text);
   font: 400 16px/1.6 var(--sans);
   letter-spacing: -0.005em;
-  overflow-x: clip;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 a { color: inherit; text-decoration: none; }
@@ -36,7 +36,7 @@ code { font: 500 .82em var(--mono); color: #fff; background: rgba(255,255,255,.0
 :focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 4px; }
 
 /* ── ambient background ─────────────────────────────────────────────── */
-.ambient { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: clip; }
+.ambient { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 .ambient-grid {
   position: absolute; inset: -40% -20% 20%;
   background-image:
@@ -98,7 +98,7 @@ main, footer, .site-header { position: relative; z-index: 1; }
 .nav-toggle[aria-expanded="true"] span:last-child { top: 19.5px; transform: rotate(-45deg); }
 
 /* ── hero ──────────────────────────────────────────────────────────── */
-.hero { position: relative; padding: clamp(64px, 9vw, 120px) 0 0; overflow: clip; }
+.hero { position: relative; padding: clamp(64px, 9vw, 120px) 0 0; overflow: hidden; }
 .hero-inner {
   display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   gap: clamp(32px, 5vw, 72px); align-items: center;
@@ -159,15 +159,15 @@ h1 {
   box-shadow: 0 50px 120px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.09);
 }
 .window-bar {
-  display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 16px;
+  display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px; min-width: 0;
   border-bottom: 1px solid var(--line); background: rgba(255,255,255,.028);
   font: 11px/1 var(--mono); color: var(--muted);
 }
 .traffic { display: inline-flex; gap: 6px; }
 .traffic i { width: 10px; height: 10px; border-radius: 50%; background: #2c2c2e; border: 1px solid rgba(255,255,255,.14); }
 .traffic i:first-child { background: rgba(255,255,255,.75); }
-.window-title { letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.window-status { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; color: #d8d8d8; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }
+.window-title { letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.window-status { margin-left: auto; flex-shrink: 0; display: inline-flex; align-items: center; gap: 7px; color: #d8d8d8; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px rgba(74,222,128,.8); animation: pulse 1.6s ease-in-out infinite; }
 .window-body {
   min-height: 300px; padding: 20px 22px; font: 12.5px/1.95 var(--mono);
@@ -331,7 +331,7 @@ h2 {
 /* ── CTA ───────────────────────────────────────────────────────────── */
 .cta { padding-top: clamp(72px, 10vw, 110px); }
 .cta-inner {
-  position: relative; overflow: clip; text-align: center;
+  position: relative; overflow: hidden; text-align: center;
   border: 1px solid var(--line-strong); border-radius: 24px;
   background: radial-gradient(ellipse 70% 90% at 50% -20%, rgba(255,255,255,.12), transparent 55%), var(--panel);
   padding: clamp(64px, 9vw, 110px) 24px;
@@ -371,6 +371,8 @@ footer .brand-name { font-size: 12px; }
   .brand-tag { display: none; }
 }
 @media (max-width: 700px) {
+  .window-status { display: none; }
+  .window-title { font-size: 10px; }
   .nav {
     position: absolute; top: 64px; right: 16px; left: 16px;
     display: none; flex-direction: column; align-items: stretch; gap: 2px;
