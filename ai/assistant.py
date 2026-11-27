@@ -2162,7 +2162,10 @@ class Assistant:
     # ── Sync ─────────────────────────────────────────────────────────────────────
     def _sync(self, src: str) -> str:
         src = os.path.expanduser(src).rstrip("/") or "/"
-        dst = install_dir()
+        try:
+            dst = install_dir()
+        except SyncError as e:
+            return f"{RED}  ✗ {e}{RST}"
         bak = dst + ".bak"
         if not os.path.isdir(src):
             return f"{RED}  not found: {src}{RST}"

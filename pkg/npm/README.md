@@ -10,7 +10,7 @@ mooncode
 Version clock: **+0.0.1 per update**, independent of Moon's git tags —
 the launcher always fetches the latest Moon release at run time, so the
 package only changes when the launcher itself changes (or this note is
-updated). Currently cut against Moon v2.2.1.
+updated). Currently cut against Moon v2.2.2.
 
 This package is a ~15 KB launcher. There is no node app inside: it wraps
 `launch.py`, which fetches the latest Moon release from GitHub at run

@@ -1,7 +1,7 @@
 """Raw model-reply receipts for debugging lost-code reports.
 
-Every reply is written as JSON under ~/moon/logs/ (override with
-MOON_RAW_LOG_DIR for tests), chmod 600, newest 10 kept. This is a debugging
+Every reply is written as JSON under $MOON_HOME/logs/ (default: the
+install's own logs/; override MOON_RAW_LOG_DIR), chmod 600, newest 10 kept. This is a debugging
 side channel only — it never affects the prompt or the tool loop.
 """
 from __future__ import annotations
@@ -15,8 +15,12 @@ MAX_FILES = 10
 
 
 def log_dir() -> str:
-    return os.path.abspath(os.path.expanduser(
-        os.environ.get("MOON_RAW_LOG_DIR") or "~/moon/logs"))
+    override = os.environ.get("MOON_RAW_LOG_DIR")
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    root = os.environ.get("MOON_HOME") or os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(root, "logs")
 
 
 def _harden(path: str, mode: int) -> None:

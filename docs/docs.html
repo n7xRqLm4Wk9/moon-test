@@ -67,7 +67,13 @@
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal in">
-          <h2>What’s new in 2.2.1</h2>
+          <h2>What’s new in 2.2.2</h2>
+          <ul>
+            <li><strong>Launcher-proof.</strong> <code>moon update</code> and <code>!sync</code> now refuse cleanly in launcher installs instead of writing into the versioned runtime cache.</li>
+            <li><strong><code>moon --version</code>.</strong> Print the installed version and exit. <code>moon doctor</code> now shows install flavor (launcher vs classic) and code/state paths.</li>
+            <li><strong>Privacy &amp; hygiene.</strong> Change-log files are chmod 600; raw-reply logs follow <code>MOON_HOME</code>; interrupted-fetch debris is swept automatically; launcher and updater share one 24h cache schema.</li>
+          </ul>
+          <h3>Earlier in 2.2.1</h3>
           <ul>
             <li><strong>The CLI shows which Moon it is.</strong> Banner and <code>moon doctor</code> read <code>Moon · AI Terminal IDE · v2.2.1</code>.</li>
             <li><strong><code>npm install -g mooncode</code> is live.</strong> The launcher as a one-command global install; always fetches the latest release at run time.</li>

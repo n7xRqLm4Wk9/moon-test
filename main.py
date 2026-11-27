@@ -85,6 +85,9 @@ def parse_args():
     )
     p.add_argument("--workspace", "-w", default=None,
                     help="Override workspace dir (bypasses security-mode sandboxing)")
+    p.add_argument("--version", "-V", action="version",
+                    version=f"Moon v{APP_VERSION}",
+                    help="Print the installed Moon version and exit")
     sub = p.add_subparsers(dest="subcommand")
     sub.add_parser("setup", help="Interactive setup: configure API key and test connection")
     sub.add_parser("doctor", help="Diagnose: check API key, connection, packages, files")
@@ -299,6 +302,17 @@ def run_doctor():
     except Exception as e:
         print(f"  {RED}✗{RST} {WB}Session store{RST} {DIM}— error: {e}{RST}")
         all_ok = False
+
+    # 6. Install flavor — launcher (mooncode) vs classic install
+    from config.settings import MOON_HOME
+    install_root = os.path.dirname(os.path.abspath(__file__))
+    if os.environ.get("MOON_RUNTIME"):
+        print(f"  {GRN}✓{RST} {WB}Install{RST} {DIM}— mooncode launcher{RST}")
+        print(f"    {DIM}code: {install_root}  (versioned cache — safe to delete){RST}")
+        print(f"    {DIM}state: {MOON_HOME}  (api key, sessions, logs){RST}")
+    else:
+        print(f"  {GRN}✓{RST} {WB}Install{RST} {DIM}— classic install{RST}")
+        print(f"    {DIM}code + state: {install_root}{RST}")
 
     # Summary
     print()

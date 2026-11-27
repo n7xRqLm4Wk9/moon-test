@@ -177,6 +177,17 @@ class Extract(unittest.TestCase):
 
 
 class Prune(unittest.TestCase):
+    def test_sweeps_stale_extracting_dirs(self):
+        with tempfile.TemporaryDirectory() as root:
+            old_tmp = os.path.join(root, ".extracting-111")
+            new_tmp = os.path.join(root, ".extracting-222")
+            os.makedirs(old_tmp); os.makedirs(new_tmp)
+            old = time.time() - 1200  # 20 minutes ago — abandoned
+            os.utime(old_tmp, (old, old))
+            launch.prune_runtimes(root)
+            self.assertFalse(os.path.isdir(old_tmp))
+            self.assertTrue(os.path.isdir(new_tmp))
+
     def test_keeps_two_newest(self):
         with tempfile.TemporaryDirectory() as root:
             for v in ("v2.0.0", "v2.1.0", "v2.2.0", "v9.9.9"):

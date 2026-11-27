@@ -100,7 +100,8 @@ def write_cache(path: str, tag: str) -> None:
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
-            json.dump({"tag": tag, "checked_at": time.time()}, f)
+            # same shape as the in-app updater's cache — one schema, both readers
+            json.dump({"latest": tag, "checked_at": time.time()}, f)
     except Exception:
         pass
 
@@ -196,10 +197,28 @@ def download_zip(tag: str, dest_path: str, timeout: float = 30.0) -> None:
         shutil.copyfileobj(r, f, length=64 * 1024)
 
 
+STALE_EXTRACT_AGE = 600  # 10 minutes — older than any live fetch, surely abandoned
+
+
 def prune_runtimes(root: str) -> None:
     rt = cached_runtimes(root)
     for stale in rt[:-KEEP_RUNTIMES]:
         shutil.rmtree(stale, ignore_errors=True)
+    # sweep .extracting-* debris from interrupted downloads
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return
+    now = time.time()
+    for n in names:
+        if not n.startswith(".extracting-"):
+            continue
+        d = os.path.join(root, n)
+        try:
+            if now - os.stat(d).st_mtime > STALE_EXTRACT_AGE:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def resolve_tag(home: str, root: str):
@@ -233,6 +252,7 @@ def run(argv, home: str, dest: str) -> int:
     main_py = os.path.join(dest, "main.py")
     env = os.environ.copy()
     env["MOON_HOME"] = home
+    env["MOON_RUNTIME"] = os.path.dirname(dest)  # runtime cache root
     env.setdefault("MOON_RAW_LOG_DIR", os.path.join(home, "logs"))
     os.execvpe(sys.executable, [sys.executable, main_py, *argv], env)
     return 127  # unreachable on success

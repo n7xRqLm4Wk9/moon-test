@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moon — Versions &amp; Downloads</title>
-  <meta name="description" content="Every Moon release in one place: v2.2.1 (latest), v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
+  <meta name="description" content="Every Moon release in one place: v2.2.2 (latest), v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
   <meta name="theme-color" content="#060607">
   <meta property="og:title" content="Moon — Versions &amp; Downloads">
-  <meta property="og:description" content="Download Moon v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
+  <meta property="og:description" content="Download Moon v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://n7xrqlm4wk9.github.io/moon-test/versions.html">
   <meta property="og:image" content="https://n7xrqlm4wk9.github.io/moon-test/og.jpg">
@@ -36,7 +36,7 @@
       <nav class="nav" id="nav" aria-label="Primary">
         <a href="index.html">Home</a>
         <a href="docs.html">Docs</a>
-        <a href="#v221">v2.2.1</a>
+        <a href="#v222">v2.2.2</a>
         <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
       <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Toggle menu">
@@ -54,13 +54,57 @@
 
     <div class="container version-list">
 
-      <article class="version-card version-latest reveal in" id="v221">
+      <article class="version-card version-latest reveal in" id="v222">
         <div class="version-head">
           <div>
-            <p class="version-number">v2.2.1</p>
+            <p class="version-number">v2.2.2</p>
             <p class="version-date">Latest release · this is what ships on this site</p>
           </div>
           <span class="pill pill-ok">LATEST</span>
+        </div>
+        <h2 class="version-title">Launcher-proof</h2>
+        <ul class="version-notes">
+          <li><strong>Launcher mode no longer trips itself.</strong> <code>moon update</code> and <code>!sync</code> under <code>mooncode</code> now refuse cleanly with a clear message instead of writing into the versioned runtime cache.</li>
+          <li><strong><code>moon --version</code> / <code>-V</code>.</strong> Print exactly which Moon you have and exit — alongside the version already shown in the banner since 2.2.1.</li>
+          <li><strong><code>moon doctor</code> shows how you’re running.</strong> Launcher vs classic install, code path, state path (api key, sessions, logs) in <code>$MOON_HOME</code>.</li>
+          <li><strong>Privacy hardening.</strong> Change-log files (every command and file you touch) are now chmod 600; raw-reply logs follow <code>MOON_HOME</code>; stale <code>.extracting-*</code> debris from interrupted fetches is swept automatically; launcher and in-app updater share one 24h cache schema.</li>
+        </ul>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.2.2.zip">Download moon-v2.2.2.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.2.2" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <code class="clone-line">git clone --branch v2.2.2 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+        <details class="version-details">
+          <summary class="version-toggle">What changed in v2.2.2 <span class="chev" aria-hidden="true">⌄</span></summary>
+          <div class="version-changes">
+            <div>
+              <h3>Fixed since v2.2.1</h3>
+              <ul>
+                <li><code>moon update</code> under the launcher no longer overlays the release into the prunable <code>.runtime/</code> cache</li>
+                <li><code>!sync</code> refuses launcher installs with an explanation instead of corrupting the cache</li>
+                <li>Launcher temp debris (<code>.extracting-*</code>) cleaned up automatically, only after 10 minutes of idleness</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Added &amp; Improved</h3>
+              <ul>
+                <li><code>moon --version</code> / <code>-V</code></li>
+                <li><code>moon doctor</code>: install flavor + code/state paths</li>
+                <li>Change-log files chmod 600; raw logs follow <code>MOON_HOME</code></li>
+                <li>One shared 24h-check cache between launcher and updater</li>
+              </ul>
+            </div>
+          </div>
+        </details>
+      </article>
+
+      <article class="version-card reveal in" id="v221">
+        <div class="version-head">
+          <div>
+            <p class="version-number">v2.2.1</p>
+            <p class="version-date">November 2026 · the version-display release</p>
+          </div>
+          <span class="pill pill-warn">PREVIOUS</span>
         </div>
         <h2 class="version-title">Shows its version</h2>
         <ul class="version-notes">
@@ -69,7 +113,7 @@
           <li>No behavior changes to updates, receipts or security modes — drop-in over v2.2.0.</li>
         </ul>
         <div class="download-actions">
-          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.2.1.zip">Download moon-v2.2.1.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.2.1.zip">Download moon-v2.2.1.zip <span aria-hidden="true">↓</span></a>
           <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.2.1" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
         </div>
         <code class="clone-line">git clone --branch v2.2.1 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>

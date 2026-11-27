@@ -33,7 +33,7 @@ MOON_HOME = os.environ.get("MOON_HOME") or MOON_ROOT
 try:
     from config.settings import APP_VERSION
 except Exception:  # updater must never take Moon down
-    APP_VERSION = "2.2.1"
+    APP_VERSION = "2.2.2"
 
 REPO = "n7xRqLm4Wk9/moon-test"
 RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -68,6 +68,12 @@ def parse_version(text: str):
     if not m:
         return None
     return tuple(int(p) for p in m.groups())
+
+
+def _launcher_mode() -> bool:
+    """True when running under `mooncode` (launch.py). Its prunable runtime
+    cache must never be overlaid — updates are the launcher's job."""
+    return bool(os.environ.get("MOON_RUNTIME"))
 
 
 def is_newer(latest, current) -> bool:
@@ -157,6 +163,9 @@ def _overlay(tree: str, dest: str) -> int:
 
 def perform_update(tag: str, download_bytes=None) -> tuple[bool, str]:
     """Download the tag's zip and overlay it onto the install. Never raises."""
+    if _launcher_mode():
+        return False, ("updates are managed by the mooncode launcher — it fetches the "
+                       "latest release automatically; see $MOON_RUNTIME/.cache state via `moon doctor`")
     try:
         data = download_bytes() if download_bytes else _download_release_zip(tag)
         with tempfile.TemporaryDirectory(prefix="moon-update-") as tmp:
@@ -181,6 +190,8 @@ def maybe_prompt(force: bool = False) -> str:
     declined, failed, updated."""
     if os.environ.get("MOON_NO_UPDATE_CHECK"):
         return "disabled"
+    if _launcher_mode():
+        return "launcher-managed"
     try:
         interactive = sys.stdin.isatty()
     except Exception:
@@ -210,6 +221,12 @@ def maybe_prompt(force: bool = False) -> str:
 
 def force_update() -> int:
     """`moon update` — bypass the cache, then prompt."""
+    if _launcher_mode():
+        home = os.environ.get("MOON_HOME", "~/.moon")
+        print(f"{_DIM}  ✓ the mooncode launcher fetches the latest release automatically "
+              f"(its check is ≤24h old){_RST}")
+        print(f"{_DIM}  force a re-fetch now: rm \"{home}/config/update_check.json\"{_RST}")
+        return 0
     res = check(force=True)
     if not res.get("latest"):
         if res.get("source") == "network-error":

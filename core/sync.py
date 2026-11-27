@@ -38,6 +38,10 @@ def install_dir() -> str:
     `!sync` must replace the install it is running from, not a hard-coded
     ~/moon that only exists on the original Termux layout.
     """
+    if os.environ.get("MOON_RUNTIME"):
+        raise SyncError("this is a mooncode launcher install — the code is a versioned "
+                        "cache the launcher replaces by itself. Nothing to sync; "
+                        "your key, sessions and logs live in $MOON_HOME, untouched.")
     return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
 
 

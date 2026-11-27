@@ -98,6 +98,10 @@ def log(kind: str, summary: str, details: str = "", workspace: str = "") -> str 
             os.makedirs(LOG_DIR, exist_ok=True)
             with open(path, "a", encoding="utf-8") as f:
                 f.write(entry)
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
             return path
         except OSError:
             # FAT-formatted /sdcard can reject ':'. Keep a readable fallback
@@ -107,6 +111,10 @@ def log(kind: str, summary: str, details: str = "", workspace: str = "") -> str 
             try:
                 with open(safe_path, "a", encoding="utf-8") as f:
                     f.write(entry)
+                try:
+                    os.chmod(safe_path, 0o600)
+                except OSError:
+                    pass
                 return safe_path
             except OSError:
                 return None
