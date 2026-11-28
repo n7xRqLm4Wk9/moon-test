@@ -1,7 +1,7 @@
 {
   "name": "mooncode",
-  "version": "2.2.2",
-  "description": "Moon \u2014 AI terminal IDE for Termux. One command installs the launcher; Moon itself always runs the latest GitHub release.",
+  "version": "2.2.3",
+  "description": "Moon — AI terminal IDE for Termux. One command installs the launcher; Moon itself always runs the latest GitHub release.",
   "license": "MIT",
   "preferGlobal": true,
   "bin": {

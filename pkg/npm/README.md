@@ -23,3 +23,7 @@ it is not tied to Moon's git tags. `mooncode` always fetches the latest
 Moon release at run time, so the package only needs re-publishing if
 `launch.py` or `bin/mooncode` themselves change. Re-sync `launch.py` from
 the repo root whenever it does, bump `"version"` by one patch, publish.
+
+History: `mooncode@2.2.3` was re-cut against Moon v2.2.3 by maintainer
+decision — the launcher is byte-identical to `mooncode@2.2.2`; only the
+package version moved.
