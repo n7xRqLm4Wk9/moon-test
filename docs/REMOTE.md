@@ -202,6 +202,21 @@ curl -H "Authorization: Bearer $MOON_WATCHDOG_REGISTER_SECRET" \
 
 ## Remote command policy
 
+**Read this first: the allowlist is a speed bump, not a security
+boundary.** The default allowlist includes `python`, `python3`, `node`,
+`npm`, `pip`, `pip3` and `git` — all of which can run arbitrary code
+(`python -c …`, `node -e …`, `npm exec …`, installing a hostile
+package, or a hostile script the AI writes and executes through
+`python`). Anyone holding the URL and the secret can use those names to
+do anything the phone user can do, allowlist notwithstanding. Treat
+`MOON_REMOTE_COMMANDS=allowlist` as "keep out accidents and casual
+drive-bys", never as "safe to expose".
+
+**`approval` is the safer default** whenever you expose Moon beyond
+yourself or run anything built on untrusted input: every shell command is
+refused unless the request carries `"approve_commands": true`. Use
+allowlist only for your own trusted clients on a network you control.
+
 `api_server.py` forces `!autorun` on because there is nobody at a terminal
 to answer y/n. To stop the shared secret from being a general-purpose
 shell, shell commands issued by remote clients pass an extra check on top
@@ -216,12 +231,15 @@ the service's env file) before starting `api_server.py`:
 - **allowlist (default)** — every command in a remote request must be one
   of those names. `rm`, `curl`, `bash`, `sh -c`, etc. are refused. File
   writes/deletes requested through Moon's normal tags still work; this
-  only gates `<run_cmd>` and `!run`.
+  only gates `<run_cmd>` and `!run`. Remember the speed-bump caveat
+  above: the default list's `python`, `node`, `npm`, `pip` and `git`
+  can all execute arbitrary code, so this is not containment.
 - **approval** — all shell commands are refused unless the request body
-  contains `"approve_commands": true`. That flag comes from the caller,
-  so use it only with clients you trust. The bundled Telegram bot sets
-  it when `MOON_TELEGRAM_APPROVE_COMMANDS=1` (its chat-id allowlist is the
-  other half of that trust).
+  contains `"approve_commands": true`. This is the safer default: nothing
+  runs without a client explicitly asking, per request. That flag comes
+  from the caller, so use it only with clients you trust. The bundled
+  Telegram bot sets it when `MOON_TELEGRAM_APPROVE_COMMANDS=1` (its
+  chat-id allowlist is the other half of that trust).
 - **all** — restores the old behaviour. Only choose this if you accept
   that anyone holding the secret effectively has a shell. An unknown
   value falls back to `allowlist`, never to `all`.
