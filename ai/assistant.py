@@ -3,8 +3,11 @@ import difflib
 import re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from ai.native_tools import (openai_tools, parse_arguments,  # noqa: F401
-                             supports_native_tools)
+from ai.native_tools import (openai_tools, parse_arguments,
+                             supports_native_tools,
+                             JSON_PROTOCOL_PROMPT, json_calls_from,
+                             looks_like_broken_tool_json,
+                             load_protocol_cache, save_protocol)
 from ai.openrouter_client import (call_openrouter, clear_reply_meta, reply_meta,  # noqa: F401
                                   search_models, test_connection,
                                   NativeResult, StreamInterrupted, ToolsUnsupported)
@@ -782,7 +785,13 @@ class Assistant:
         )
         if self.config.tools_mode not in ("auto", "on", "off"):
             self.config.tools_mode = "auto"
-        self._tools_unsupported: set[str] = set()  # per session, not persisted
+        # Per-model tool protocol — detected once, cached on disk
+        # (config/tool_protocol_cache.json). Order: native → json → tags.
+        try:
+            self._protocol_cache = load_protocol_cache()
+        except Exception:
+            self._protocol_cache = {}
+        self._json_misfires: dict[str, int] = {}  # in-memory misfire counter → tags
         self._cost_limit_crossed: bool = False  # soft-guard: warn once per session
         self._last_reply_meta: dict = {}
         if mode == "high":
@@ -1705,24 +1714,37 @@ class Assistant:
         if result: status("Done") if build_verified is None or build_verified["ok"] else status("Failed")
         return result
 
-    # ── Native tool calling ──────────────────────────────────────────────────────
-    def _native_model(self) -> str | None:
-        """Which model, if any, should get tools on this turn."""
+    # ── Tool protocols (native → JSON → tags) ───────────────────────────────────
+    def _protocol_for(self, model: str) -> str:
+        """Which protocol this model gets. Detection is cached per model —
+        first contact probes, afterwards it's free."""
         if getattr(self, "_active_role", "build") in ("chat", "plan", "review"):
-            return None   # read-only roles never get writing tools
-        model = self._role_model(self._active_role)
+            return "tags"   # read-only roles never get tools
         if self.config.tools_mode == "off":
-            return None
-        if model in self._tools_unsupported:
-            return None
+            return "tags"
+        cached = self._protocol_cache.get(model)
+        if cached in ("native", "json", "tags"):
+            return cached
         if self.config.tools_mode == "on":
-            return model
+            return "native"
         # Curated tag wins: every MODELS entry tagged "tools" is known to
         # speak the native schema, which the bare prefix heuristic misses
         # (poolside/, moonshotai/, nvidia/, qwen/ ...).
         if supports_native_tools(model) or "tools" in get_active_tags():
-            return model
-        return None
+            return "native"
+        # No native signals — JSON-in-text protocol (tags remain the
+        # last resort if the model can't hold the JSON either).
+        return "json"
+
+    def _record_protocol(self, model: str, protocol: str) -> None:
+        if protocol not in ("native", "json", "tags"):
+            return
+        self._protocol_cache[model] = protocol
+        try:
+            save_protocol(model, protocol)
+        except Exception:
+            pass
+
 
     def _tool_path(self, path: str) -> tuple[bool, str]:
         full = path if os.path.isabs(path) else os.path.join(self.root, path)
@@ -1935,8 +1957,11 @@ class Assistant:
             result = call_openrouter(msgs, model, max_tokens=max_tokens,
                                      tools=openai_tools(), retries=1, native=True)
         except ToolsUnsupported:
-            self._tools_unsupported.add(model)
+            # Native rejected — remember, and let THIS turn fall through
+            # to the JSON protocol.
+            self._record_protocol(model, "json")
             return None
+        self._record_protocol(model, "native")   # first successful call proves it
         anthropic_direct = model.startswith("claude-")
         for turn in range(4):                 # bounded, no runaway tool loops
             calls = result.tool_calls
@@ -1982,9 +2007,52 @@ class Assistant:
                 result = call_openrouter(msgs, model, max_tokens=max_tokens,
                                          tools=openai_tools(), retries=1, native=True)
             except ToolsUnsupported:
-                self._tools_unsupported.add(model)
+                self._record_protocol(model, "json")
                 return None
         return (result.content or "") + "\n[tool turn limit reached]"
+
+    # ── JSON tool protocol (middle tier — models without native tools) ──────────
+    def _json_tool_loop(self, msgs: list, max_tokens: int, model: str) -> str | None:
+        """JSON-in-text tool calling. Same _execute_tool guards as native and
+        tags — the only difference is how the call is spelled on the wire.
+        Returns the final content, or None only on infrastructure failure
+        before any model output (tags then handle the turn)."""
+        proto = list(msgs)
+        injected = False
+        for i, m in enumerate(proto):
+            if isinstance(m, dict) and m.get("role") == "system":
+                proto[i] = {**m, "content": (str(m.get("content") or "")
+                                             + "\n\n" + JSON_PROTOCOL_PROMPT)}
+                injected = True
+                break
+        if not injected:
+            proto.insert(0, {"role": "system", "content": JSON_PROTOCOL_PROMPT})
+
+        for turn in range(4):                 # bounded, no runaway tool loops
+            try:
+                raw, _note = call_resilient(proto, model, max_tokens=max_tokens)
+            except Exception:
+                return None
+            calls = json_calls_from(raw)
+            if not calls:
+                if looks_like_broken_tool_json(raw):
+                    self._json_misfires[model] = self._json_misfires.get(model, 0) + 1
+                    if self._json_misfires[model] >= 2:
+                        self._record_protocol(model, "tags")   # persistent JSON failure
+                return raw or ""
+            self._json_misfires.pop(model, None)
+            self._record_protocol(model, "json")   # one parsed round proves it
+            self.thinking.stop()              # don't garble y/n prompts
+            outputs = [self._execute_tool(c) for c in calls]
+            proto.append({"role": "assistant", "content": raw})
+            tool_lines = "\n".join(
+                f"{i + 1}. {c['name']} → {cap_output(str(out), 1500)}"
+                for i, (c, out) in enumerate(zip(calls, outputs)))
+            proto.append({"role": "user", "content":
+                          "Tool results:\n" + tool_lines +
+                          "\n\nContinue with the next step, or finish with plain prose."})
+            self.thinking.start(f"Tool results ({turn + 1}/4)")  # spinner back on
+        return (raw or "") + "\n[tool turn limit reached]"
 
     # ── Command execution (shared by _process and the observe loop) ─────────────
     def _run_cmd_tag(self, cmd: str) -> tuple[str, str]:
@@ -2144,12 +2212,20 @@ class Assistant:
         """
         clear_reply_meta()
         self._last_reply_meta = {}
-        native_model = self._native_model()
-        if native_model:
-            native = self._native_tool_loop(msgs, max_tokens, native_model)
+        role = self._active_role
+        model = self._role_model(role)
+        protocol = self._protocol_for(model)
+        if protocol == "native":
+            native = self._native_tool_loop(msgs, max_tokens, model)
             if native is not None:
                 self._last_reply_meta = reply_meta()
                 return native
+            protocol = "json"   # native rejected — try JSON this same turn
+        if protocol == "json":
+            json_reply = self._json_tool_loop(msgs, max_tokens, model)
+            if json_reply is not None:
+                self._last_reply_meta = reply_meta()
+                return json_reply
 
         tools = None
         if self.config.websearch and "tools" in get_active_tags():
@@ -2161,8 +2237,6 @@ class Assistant:
             # client if Ctrl+C arrives mid-stream.
             self.thinking.set_tokens(self.thinking._tokens + max(1, len(chunk) // 4))
 
-        role = self._active_role
-        model = self._role_model(role)
         temp = resolve_role_temperature(self.session.get_setting, role)
         reasoning = resolve_role_reasoning(self.session.get_setting, role)
         call_kwargs = {}

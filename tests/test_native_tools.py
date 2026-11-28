@@ -164,10 +164,10 @@ class TestNativeExecution(unittest.TestCase):
             a = h.assistant
             a.chat("!tools off")
             self.assertEqual(h.store.get_setting("tools_mode"), "off")
-            self.assertIsNone(a._native_model())
+            self.assertEqual(a._protocol_for("z-ai/glm-x"), "tags")
             a.chat("!tools auto")
             with patch.object(assistant_module, "get_active_model", return_value="z-ai/glm-x"):
-                self.assertEqual(a._native_model(), "z-ai/glm-x")
+                self.assertEqual(a._protocol_for("z-ai/glm-x"), "native")
 
     def test_native_loop_executes_tools_then_returns_final_text(self):
         with FakeModelHarness() as h:
@@ -219,7 +219,8 @@ class TestNativeExecution(unittest.TestCase):
                               side_effect=client.ToolsUnsupported("no tools")):
                 out = a.chat("please add something")
             self.assertIn("hello from tags", out)
-            self.assertIn("z-ai/glm-x", a._tools_unsupported)
+            # native rejection is cached — JSON protocol takes over for this model
+            self.assertEqual(a._protocol_cache.get("z-ai/glm-x"), "json")
 
 
 if __name__ == "__main__":

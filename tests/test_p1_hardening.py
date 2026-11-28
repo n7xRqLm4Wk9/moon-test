@@ -126,29 +126,40 @@ class EscalationTests(unittest.TestCase):
 
 
 class NativeToolFirstTests(unittest.TestCase):
-    def _native(self, tools_mode, model, tags):
+    def _protocol(self, tools_mode, model, tags):
         with FakeModelHarness() as h:
             a = h.assistant
             a.config.tools_mode = tools_mode
             with patch.object(assistant_module, "get_active_model", lambda: model), \
                  patch.object(assistant_module, "get_active_tags", lambda: tags):
-                return a._native_model()
+                return a._protocol_for(model)
 
     def test_tagged_tools_models_get_native_tools_in_auto(self):
         # moonshotai/ prefix is NOT in the hardcoded native prefix list —
         # the curated "tools" tag is what unlocks it.
-        self.assertEqual(self._native("auto", "moonshotai/kimi-k2.6:free", ["free", "tools"]),
-                         "moonshotai/kimi-k2.6:free")
+        self.assertEqual(self._protocol("auto", "moonshotai/kimi-k2.6:free", ["free", "tools"]),
+                         "native")
 
-    def test_untagged_unknown_model_stays_on_tags(self):
-        self.assertIsNone(self._native("auto", "google/gemma-4-31b-it:free", ["free"]))
+    def test_untagged_unknown_model_gets_json_protocol(self):
+        # No native signals → JSON-in-text protocol (tags are the last resort).
+        self.assertEqual(self._protocol("auto", "google/gemma-4-31b-it:free", ["free"]),
+                         "json")
+
+    def test_cached_protocol_wins_over_heuristics(self):
+        with FakeModelHarness() as h:
+            a = h.assistant
+            a._protocol_cache["z-ai/glm-x"] = "json"
+            with patch.object(assistant_module, "get_active_model", lambda: "z-ai/glm-x"), \
+                 patch.object(assistant_module, "get_active_tags", lambda: ["tools"]):
+                self.assertEqual(a._protocol_for("z-ai/glm-x"), "json")
 
     def test_tools_off_disables_even_for_tagged_models(self):
-        self.assertIsNone(self._native("off", "anthropic/claude-sonnet-4", ["tools"]))
+        self.assertEqual(self._protocol("off", "anthropic/claude-sonnet-4", ["tools"]),
+                         "tags")
 
     def test_tools_on_forces_even_untagged_models(self):
-        self.assertEqual(self._native("on", "google/gemma-4-31b-it:free", ["free"]),
-                         "google/gemma-4-31b-it:free")
+        self.assertEqual(self._protocol("on", "google/gemma-4-31b-it:free", ["free"]),
+                         "native")
 
 
 class PromptCachingTests(unittest.TestCase):

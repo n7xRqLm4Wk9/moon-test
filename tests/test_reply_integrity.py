@@ -247,7 +247,7 @@ class ChatIntegrityTests(unittest.TestCase):
             with self.subTest(model=model):
                 with FakeModelHarness() as h, \
                      patch.object(assistant_module, "get_active_model", return_value=model):
-                    self.assertEqual(h.assistant._native_model(), model)
+                    self.assertEqual(h.assistant._protocol_for(model), "native")
                 from ai.native_tools import supports_native_tools
                 self.assertTrue(supports_native_tools(model))
 

@@ -3,8 +3,18 @@
 The tools map onto Moon's existing tag mode validators — this module only
 describes them on the wire. Execution lives in Assistant, which calls the
 same path/command guards used by <write_file>/<run_cmd>.
+
+Tool protocols, in preference order: native tool calling → JSON-in-text
+protocol (for models without it) → Moon's text tags as the last resort.
+`supports_native_tools()` is the static heuristic; the per-model protocol
+is DETECTED once and CACHED on disk (tool_protocol_cache.json), so a
+model that rejects `tools` is never offered them again.
 """
 from __future__ import annotations
+
+import json
+import os
+import re
 
 TOOL_SPECS = (
     ("write_file", "Write a complete file inside the working folder.", {
@@ -74,6 +84,129 @@ _NATIVE_DIRECT = ("claude-", "gpt-")
 def supports_native_tools(model: str) -> bool:
     m = (model or "").lower()
     return m.startswith(_NATIVE_PREFIXES) or m.startswith(_NATIVE_DIRECT)
+
+
+VALID_TOOL_NAMES = frozenset(name for name, _desc, _schema in TOOL_SPECS)
+PROTOCOLS = ("native", "json", "tags")
+
+
+# ── Per-model protocol detection, cached on disk ───────────────────────────────
+def protocol_cache_path() -> str:
+    base = (os.environ.get("MOON_HOME")
+            or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    cfg = os.path.join(base, "config")
+    os.makedirs(cfg, exist_ok=True)
+    return os.path.join(cfg, "tool_protocol_cache.json")
+
+
+def load_protocol_cache(path: str | None = None) -> dict:
+    try:
+        with open(path or protocol_cache_path()) as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): v for k, v in data.items() if v in PROTOCOLS}
+    except Exception:
+        return {}
+
+
+def save_protocol(model: str, protocol: str, path: str | None = None) -> None:
+    """Persist one model's detected protocol. Best-effort — a read-only
+    config dir must never break a turn."""
+    if protocol not in PROTOCOLS:
+        return
+    try:
+        path = path or protocol_cache_path()
+        cache = load_protocol_cache(path)
+        cache[str(model)] = protocol
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(cache, f)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+# ── JSON-in-text protocol ──────────────────────────────────────────────────────
+JSON_PROTOCOL_PROMPT = (
+    "TOOL PROTOCOL (JSON): to call a tool, output the call as the ONLY content "
+    "of a fenced ```json block, or as a single line, in exactly one of these "
+    "shapes:\n"
+    '{"tool": "<name>", "args": {...}}\n'
+    '{"tool_calls": [{"tool": "<name>", "args": {...}}]}\n'
+    "Available tools: write_file{path, content} · edit_file{path, old, new} · "
+    "read_file{path} · run_cmd{cmd} · delete_file{path} · "
+    "search_code{query, path?} · list_dir{path?} · delegate{task, files?, role?}.\n"
+    "Use tools for actions. Never invent tool names. If you need no tool, "
+    "reply in plain prose (or with <write_file> tags as usual) — no JSON wrapper."
+)
+
+
+def _try_json(text: str):
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_json_calls(obj) -> list:
+    """Accept {"tool","args"} / {"name","arguments"} / {"tool_calls":[...]} /
+    [...] — return _execute_tool-shaped dicts. Unknown tools/fields drop out."""
+    out = []
+    if isinstance(obj, dict):
+        tc = obj.get("tool_calls")
+        items = tc if isinstance(tc, list) else [obj]
+    elif isinstance(obj, list):
+        items = obj
+    else:
+        return out
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        fn = item.get("function") if isinstance(item.get("function"), dict) else {}
+        name = item.get("tool") or item.get("name") or fn.get("name")
+        args = item.get("args", item.get("arguments", fn.get("arguments")))
+        if not isinstance(name, str) or name not in VALID_TOOL_NAMES:
+            continue
+        if args is None:
+            args = {}
+        elif isinstance(args, str):
+            parsed = _try_json(args)
+            args = parsed if isinstance(parsed, dict) else {}
+        if not isinstance(args, dict):
+            continue
+        out.append({"name": name, "arguments": json.dumps(args)})
+    return out
+
+
+def json_calls_from(text: str) -> list:
+    """Extract tool calls from a JSON-protocol reply. Never raises."""
+    calls: list = []
+    if not text:
+        return calls
+    # fenced json blocks first — the preferred, least ambiguous form
+    for m in re.finditer(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```",
+                         text, re.DOTALL):
+        calls.extend(_normalize_json_calls(_try_json(m.group(1))))
+    if calls:
+        return calls
+    # bare JSON objects (first line may be prose around them)
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r'\{\s*"tool', text):
+        try:
+            obj, _end = decoder.raw_decode(text[m.start():])
+        except ValueError:
+            continue
+        calls.extend(_normalize_json_calls(obj))
+    return calls
+
+
+def looks_like_broken_tool_json(text: str) -> bool:
+    """Reply mentions a tool call shape but yields no valid call — the
+    signature of a model that botches the protocol."""
+    if not text:
+        return False
+    return ('"tool' in text or '"tool_calls"' in text) and not json_calls_from(text)
 
 
 def openai_tools() -> list:
