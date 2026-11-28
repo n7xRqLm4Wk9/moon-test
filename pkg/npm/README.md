@@ -14,7 +14,7 @@ time and starts it. Your OpenRouter key, sessions and logs live in
 package is published once and never needs to chase Moon's releases.
 
 - State folder: `~/.moon` (override `MOON_HOME`)
-- Pinned release: `MOON_TAG=v2.2.2 mooncode`
+- Pinned release: `MOON_TAG=v2.2.3 mooncode`
 - Cache-only (offline-safe): `MOON_NO_UPDATE_CHECK=1 mooncode`
 - Python 3.8+ required (Moon is pure Python stdlib; Termux: `pkg install python`)
 

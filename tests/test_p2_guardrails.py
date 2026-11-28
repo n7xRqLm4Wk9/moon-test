@@ -216,6 +216,8 @@ class GeneratedHelpTests(unittest.TestCase):
         groups = assistant_module._help_groups()
         for _group, rows in groups:
             for cmd, _desc in rows:
+                if not cmd.startswith("!"):
+                    continue   # @-mention rows aren't commands
                 normalized = "!" + cmd.split()[0].lstrip("!")
                 self.assertIn(normalized, known)
 

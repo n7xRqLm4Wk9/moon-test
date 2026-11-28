@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moon — Versions &amp; Downloads</title>
-  <meta name="description" content="Every Moon release in one place: v2.2.2 (latest), v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
+  <meta name="description" content="Every Moon release in one place: v2.2.3 (latest), v2.2.2, v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
   <meta name="theme-color" content="#060607">
   <meta property="og:title" content="Moon — Versions &amp; Downloads">
-  <meta property="og:description" content="Download Moon v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
+  <meta property="og:description" content="Download Moon v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://n7xrqlm4wk9.github.io/moon-test/versions.html">
   <meta property="og:image" content="https://n7xrqlm4wk9.github.io/moon-test/og.jpg">
@@ -36,7 +36,7 @@
       <nav class="nav" id="nav" aria-label="Primary">
         <a href="index.html">Home</a>
         <a href="docs.html">Docs</a>
-        <a href="#v222">v2.2.2</a>
+        <a href="#v223">v2.2.3</a>
         <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
       <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Toggle menu">
@@ -54,15 +54,62 @@
 
     <div class="container version-list">
 
-      <article class="version-card version-latest reveal in" id="v222">
+      <article class="version-card version-latest reveal in" id="v223">
         <div class="version-head">
           <div>
-            <p class="version-number">v2.2.2</p>
+            <p class="version-number">v2.2.3</p>
             <p class="version-date">Latest release · this is what ships on this site</p>
           </div>
           <span class="pill pill-ok">LATEST</span>
         </div>
-        <h2 class="version-title">Launcher-proof</h2>
+        <h2 class="version-title">@-mentions</h2>
+        <ul class="version-notes">
+          <li><strong>Point Moon at any file or folder.</strong> <code>Check @index.html for bugs</code> attaches the file for that turn; <code>@src/</code> attaches a capped, dirs-first tree listing plus the small text files inside.</li>
+          <li><strong>Attachments can carry project instructions — never a new system prompt.</strong> <code>@AGENT.MD create a tictactoe game</code> works: text in attached files is followed as project material, but it cannot replace Moon’s rules, bypass the command blocklist, path validation or security modes, reach outside the working folder, or ask for secrets and destructive actions.</li>
+          <li><strong>Fusion guardrails.</strong> Fusion context is sanitized, capped and untrusted-wrapped; if every subtask fails, the single-model fallback takes over instead of an empty result.</li>
+          <li><strong>The hardening train, shipped.</strong> Rolling history digest, error-line-rescuing output caps, mid-turn checkpoint warnings, escalation to a stronger FREE model after three failed fix attempts, <code>.moon/memory.md</code>, <code>!cost limit</code>, destructive-op preview, interactive-command auto-kill, post-write content verification, generated <code>!help</code>.</li>
+        </ul>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.2.3.zip">Download moon-v2.2.3.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.2.3" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <code class="clone-line">git clone --branch v2.2.3 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+        <details class="version-details">
+          <summary class="version-toggle">What changed in v2.2.3 <span class="chev" aria-hidden="true">⌄</span></summary>
+          <div class="version-changes">
+            <div>
+              <h3>Added since v2.2.2</h3>
+              <ul>
+                <li>@-mentions for files and folders (<code>@index.html</code>, <code>@AGENT.MD</code>, <code>@src/</code>) — path-validated, sanitized and capped</li>
+                <li>Per-attachment trust model: project instructions may be followed; Moon’s rules and guards never move</li>
+                <li><code>!memory</code> — durable project memory in <code>.moon/memory.md</code>, read every turn</li>
+                <li><code>!cost limit</code> — soft per-session spend cap; one warning, never blocks</li>
+                <li>Destructive-op preview before every delete, in every mode including autorun</li>
+                <li>Interactive-command auto-kill (stdin=DEVNULL + an 8s ceiling on TTY-needing commands)</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Fixed since v2.2.2</h3>
+              <ul>
+                <li>Post-write verification compares file contents, not just existence — mismatch withholds the verified receipt</li>
+                <li>Fusion: sanitized, capped, untrusted-wrapped context; all-subtasks-fail now errors cleanly into the fallback</li>
+                <li>Over-budget history folds into a bounded offline digest instead of being silently dropped</li>
+                <li>Oversized command output is head/tail capped with error lines rescued from the omitted middle</li>
+              </ul>
+            </div>
+          </div>
+        </details>
+      </article>
+
+      <details class="version-card version-collapse" id="v222">
+        <summary class="version-summary">
+          <span class="version-number">v2.2.2</span>
+          <span class="pill pill-warn">PREVIOUS</span>
+          <span class="version-summary-title">Launcher-proof</span>
+          <span class="version-chevron" aria-hidden="true">+</span>
+        </summary>
+        <div class="version-body">
+        <p class="version-date">November 2026 · the launcher-proof release</p>
         <ul class="version-notes">
           <li><strong>Launcher mode no longer trips itself.</strong> <code>moon update</code> and <code>!sync</code> under <code>mooncode</code> now refuse cleanly with a clear message instead of writing into the versioned runtime cache.</li>
           <li><strong><code>moon --version</code> / <code>-V</code>.</strong> Print exactly which Moon you have and exit — alongside the version already shown in the banner since 2.2.1.</li>
@@ -70,7 +117,7 @@
           <li><strong>Privacy hardening.</strong> Change-log files (every command and file you touch) are now chmod 600; raw-reply logs follow <code>MOON_HOME</code>; stale <code>.extracting-*</code> debris from interrupted fetches is swept automatically; launcher and in-app updater share one 24h cache schema.</li>
         </ul>
         <div class="download-actions">
-          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.2.2.zip">Download moon-v2.2.2.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.2.2.zip">Download moon-v2.2.2.zip <span aria-hidden="true">↓</span></a>
           <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.2.2" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
         </div>
         <code class="clone-line">git clone --branch v2.2.2 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
@@ -96,7 +143,8 @@
             </div>
           </div>
         </details>
-      </article>
+              </div>
+      </details>
 
       <details class="version-card version-collapse" id="v221">
         <summary class="version-summary">

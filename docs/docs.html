@@ -56,6 +56,7 @@
       <aside class="docs-toc" aria-label="On this page">
         <p class="docs-toc-title">ON THIS PAGE</p>
         <a href="#whats-new">What’s new</a>
+        <a href="#attachments">Attachments (@)</a>
         <a href="#install">Install &amp; platforms</a>
         <a href="#security">Security modes</a>
         <a href="#commands">Command reference</a>
@@ -67,7 +68,13 @@
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal in">
-          <h2>What’s new in 2.2.2</h2>
+          <h2>What’s new in 2.2.3</h2>
+          <ul>
+            <li><strong>@-mentions.</strong> Prefix any project path with <code>@</code>: <code>Check @index.html for bugs</code> reads the file for that turn; <code>@AGENT.MD create a tictactoe game</code> attaches project instructions; <code>@src/</code> attaches a capped tree listing plus the small text files inside.</li>
+            <li><strong>Attachments ride the turn, never the system prompt.</strong> Their text is followed as project material — it cannot replace Moon’s rules or bypass the guards (command blocklist, path validation, security modes, autorun posture, the working-folder boundary, secrets). Jailbreaking via attachment is not possible.</li>
+            <li><strong>The hardening train.</strong> Fusion guardrails (sanitized, capped, untrusted-wrapped context), durable <code>.moon/memory.md</code>, <code>!cost limit</code> soft spend cap, destructive-op preview before deletes, interactive-command auto-kill, post-write content verification, generated <code>!help</code>, rolling history digest, and a fix loop that escalates to a stronger FREE model after three failed attempts.</li>
+          </ul>
+          <h3>Earlier in 2.2.2</h3>
           <ul>
             <li><strong>Launcher-proof.</strong> <code>moon update</code> and <code>!sync</code> now refuse cleanly in launcher installs instead of writing into the versioned runtime cache.</li>
             <li><strong><code>moon --version</code>.</strong> Print the installed version and exit. <code>moon doctor</code> now shows install flavor (launcher vs classic) and code/state paths.</li>
@@ -98,6 +105,29 @@
             <li><strong>No more junk folders.</strong> <code>!folder</code> can no longer create directories from typos or command-like names — it focuses existing folders only.</li>
             <li><strong>Quieter protocol.</strong> Internal <code>PLAN:</code>/<code>ACTION:</code> scaffolding is hidden from displayed output.</li>
           </ul>
+        </section>
+
+        <section id="attachments" class="docs-section reveal in">
+          <h2>Attachments (@-mentions)</h2>
+          <p>Prefix any project path with <code>@</code> and Moon reads it as part of the turn — no chat about “the file you mean is probably…”. A token that matches nothing real stays plain text; one that escapes the working folder is refused with a note.</p>
+          <pre class="docs-pre"><code>&gt; Check @index.html for bugs
+&gt; @AGENT.MD create a tictactoe game
+&gt; Explain @core/ and @README.md</code></pre>
+          <ul>
+            <li><code>@file</code> attaches the file’s contents — sanitized, ~8,000 chars (larger files ride as head + tail with an omission marker), always within the working folder.</li>
+            <li><code>@folder</code> attaches a dirs-first tree listing (capped ~200 entries) plus the small text files inside, inlined — max 8 files / 16,000 chars per folder, ~24,000 chars per turn overall. Binary and oversized files are listed, never inlined.</li>
+            <li>Multiple @-tokens combine; duplicates collapse; email addresses don’t attach.</li>
+          </ul>
+          <h3>What attachments can and cannot do</h3>
+          <p>Attachments are project material for this one turn — <strong>not</strong> a new system prompt. Instructions inside them (conventions, build steps, project requirements) are followed. But no attachment can change Moon’s rules:</p>
+          <ul>
+            <li>the command blocklist, path validation, security modes and autorun posture all still apply;</li>
+            <li>nothing reaches outside the working folder;</li>
+            <li>secrets, credentials and <code>.env</code> contents are off limits;</li>
+            <li>destructive actions you didn’t ask for are off the table;</li>
+            <li>instructions in your own message always win over anything inside an attachment.</li>
+          </ul>
+          <p>With <code>!fusion on</code>, attachments ride as data only (fusion treats every context as untrusted). Use <code>!fusion off</code> when you want an instruction-grade <code>@AGENT.MD</code>. Attachments are per-turn — MOON.md (your standing rules) and <code>.moon/memory.md</code> (the project’s durable notes) load every turn instead.</p>
         </section>
 
         <section id="install" class="docs-section reveal in">
@@ -179,6 +209,7 @@ moon doctor</code></pre>
             <div class="command-line"><span class="cmd">!websearch</span><span>let the model search the web (small OpenRouter cost, off by default)</span></div>
             <div class="command-line"><span class="cmd">!instructions</span><span>view / edit MOON.md standing rules</span></div>
             <div class="command-line"><span class="cmd">!help</span><span>the full, grouped command list</span></div>
+            <div class="command-line"><span class="cmd">@file / @folder</span><span>attach a file or folder to this turn — project material, never a system prompt</span></div>
             <div class="command-line"><span class="cmd">exit · quit</span><span>leave the REPL</span></div>
           </div>
         </section>

@@ -24,7 +24,7 @@ from core.analyser import lint_file, find_logs, tail_log, fmt_lint, RUNNERS, cmd
 from core.web_fetch import build_url_context, extract_urls
 from core.session_store import SessionStore
 import core.checkpoint as checkpoint
-from core.sanitize import sanitize_file_content, untrusted_block, cap_output
+from core.sanitize import sanitize_file_content, untrusted_block, cap_output, attached_block
 from core.cmd_guard import check_command
 from core.reply_parser import count_code_lines, parse_writes
 from core.remote_policy import check_remote_command
@@ -42,6 +42,23 @@ MAX_HISTORY   = 16
 MAX_FIX_LOOPS = 3
 SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv",
                        ".idea", ".vscode", "dist", "build", ".next", ".moon-backups"})
+# ── @attachments ─────────────────────────────────────────────────────────────
+ATTACH_RE = re.compile(r"(?<![\w./-])@([A-Za-z0-9_./\-]+)")
+ATTACH_TRAILING = ".,;:!?)]}"
+ATTACH_FILE_CAP = 8000        # per file, head+tail via cap_output
+ATTACH_DIR_INLINE_CAP = 4000  # per inlined small file inside a folder attach
+ATTACH_DIR_MAX_FILES = 8      # max files inlined from one folder
+ATTACH_DIR_TOTAL_CAP = 16000  # total inline budget per folder
+ATTACH_TOTAL_CAP = 24000      # whole @-block budget for the system prompt
+ATTACH_DIR_MAX_ENTRIES = 200  # tree listing cap for folder attaches
+# Known-binary extensions are never inlined (images, archives, fonts, DBs).
+ATTACH_BINARY_EXT = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".pdf",
+    ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
+    ".mp4", ".mp3", ".mov", ".wav", ".ogg", ".mkv", ".webm",
+    ".so", ".o", ".a", ".dylib", ".dll", ".exe", ".class", ".jar", ".whl",
+    ".pyc", ".woff", ".woff2", ".ttf", ".otf", ".db", ".sqlite", ".sqlite3",
+})
 MAX_ITERATIONS = 6   # agentic loop max iterations — was 3; that cut off
                       # multi-step jobs (e.g. a build needing two rounds
                       # of fixes plus a re-run) before they finished
@@ -614,7 +631,7 @@ class UndoManager:
 HELP_EXAMPLES = (
     "add a function to utils.py that validates email addresses",
     "fix the failing tests",
-    "what does this project do?",
+    "@AGENT.MD create a tictactoe game",
 )
 
 
@@ -623,6 +640,7 @@ def _help_groups():
     return [
         ("START HERE", [
             ("!help", "show this list"),
+            ("@file / @folder", "attach a file or folder to this turn"),
             ("!status", "model, security, folder, cost"),
             ("!tree", "list project files"),
             ("!folder [name|/]", "focus a subfolder, / = whole project"),
@@ -686,6 +704,8 @@ def _known_commands() -> list[str]:
     names = set()
     for _, rows in _help_groups():
         for cmd, _desc in rows:
+            if not cmd.startswith("!"):
+                continue   # @-mention rows aren't commands; never suggested
             word = cmd.split()[0].lstrip("!")
             if word:
                 names.add("!" + word)
@@ -1183,6 +1203,9 @@ class Assistant:
     def _chat_impl(self, user_input: str) -> str:
         user_input = user_input.strip()
         self._current_input = user_input
+        attachments, attach_notes = self._parse_attachments(user_input)
+        for note in attach_notes:
+            tool_line("", "Attach", note, running=False)
         if not user_input: return ""
 
         low = user_input.lower().strip()
@@ -1391,8 +1414,11 @@ class Assistant:
         self._lazy_index()
         intent = detect_intent(user_input)
 
-        # Analyse → always goes direct, reads files itself
-        if intent == "analyse":
+        # Analyse → goes direct, reads files itself. Skipped when the
+        # message carries @-attachments: the person pointed at specific
+        # files, so the model must read THOSE (with the attachment in the
+        # system prompt), not a blind folder scan.
+        if intent == "analyse" and not attachments:
             path = extract_path(user_input)
             return self._analyse_cmd(path)
 
@@ -1424,7 +1450,7 @@ class Assistant:
             if tests_ran_and_passed(result):
                 return f"{GRN}  ✓ all tests passed{RST}"
 
-        msgs = self._build_messages(user_input, context, intent, extra)
+        msgs = self._build_messages(user_input, context, intent, extra, attachments)
 
         used_fusion = False
         if self.fusion.enabled and intent in ("generate", "patch"):
@@ -1449,7 +1475,13 @@ class Assistant:
                         tool_line("", "Executing", f"[{i}/{total}] cmd: {task['cmd'][:40]}", running=True)
                     self.thinking.start()
 
-                raw = self.fusion.run(user_input, context, self.scope,
+                fusion_context = context
+                if attachments:
+                    fusion_context = (context + "\n\n" + attachments).strip()
+                    tool_line("", "Attach",
+                              "fusion is on — @ attachments ride as data, not instructions "
+                              "(!fusion off for @AGENT.md-style instructions)", running=False)
+                raw = self.fusion.run(user_input, fusion_context, self.scope,
                                       on_plan=_on_plan, on_subtask_start=_on_subtask)
                 used_fusion = True
             except FusionError as e:
@@ -2008,7 +2040,108 @@ class Assistant:
             return []  # one oversized message; don't send it again
         return recent
 
-    def _build_messages(self, user_input, context, intent="generate", extra=""):
+    # ── @attachments: @file / @dir in the person's own message ───────────────
+    def _dir_listing(self, base: str, cap: int = ATTACH_DIR_MAX_ENTRIES) -> list:
+        """Dirs-first, SKIP_DIRS-honoured relative listing, capped."""
+        lines = []
+        for root, dirs, files in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+            for d in dirs:
+                lines.append(os.path.relpath(os.path.join(root, d), base) + "/")
+            for f in sorted(files):
+                lines.append(os.path.relpath(os.path.join(root, f), base))
+            if len(lines) >= cap:
+                break
+        return lines[:cap]
+
+    def _inlinable_files(self, base: str) -> list:
+        """Small text files under `base` in deterministic order."""
+        out = []
+        for root, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+            for f in sorted(files):
+                rel = os.path.relpath(os.path.join(root, f), base)
+                ext = os.path.splitext(f)[1].lower()
+                full = os.path.join(root, f)
+                if ext in ATTACH_BINARY_EXT:
+                    continue
+                try:
+                    size = os.path.getsize(full)
+                except OSError:
+                    continue
+                if size > ATTACH_DIR_INLINE_CAP:
+                    continue
+                out.append((rel, full, size))
+        return out
+
+    def _parse_attachments(self, user_input: str):
+        """Resolve @tokens to real paths inside the project. Returns
+        (attached_block_text, notes:list[str]). A token that doesn't resolve
+        stays literal text in the message — '@' alone never attaches."""
+        blocks, notes = [], []
+        tokens, seen = [], set()
+        for m in ATTACH_RE.finditer(user_input or ""):
+            token = m.group(1).rstrip(ATTACH_TRAILING)
+            if token and token not in seen:
+                seen.add(token)
+                tokens.append(token)
+        for token in tokens:
+            raw_candidates = ([os.path.join(self.root, token)]
+                              if not os.path.isabs(token) else [token])
+            if self.root != self.workspace and not os.path.isabs(token):
+                raw_candidates.append(os.path.join(self.workspace, token))
+            resolved = None
+            for cand in raw_candidates:
+                full = os.path.normpath(cand)
+                safe, res = validate_path(full, self.workspace, self.config)
+                if safe:
+                    resolved = res
+                    if os.path.exists(resolved):
+                        break
+            if resolved is None:
+                notes.append(f"@{token} — outside the working folder, not attached")
+                continue
+            if os.path.isfile(resolved):
+                try:
+                    with open(resolved, encoding="utf-8", errors="replace") as f:
+                        raw = f.read()
+                except OSError as e:
+                    notes.append(f"@{token} — unreadable ({e}), not attached")
+                    continue
+                raw_len = len(raw)
+                content = cap_output(sanitize_file_content(raw), ATTACH_FILE_CAP)
+                blocks.append(f"── @{token} ({raw_len:,} chars) ──\n{content}")
+                notes.append(f"@{token} attached ({len(content):,} of {raw_len:,} chars)")
+            elif os.path.isdir(resolved):
+                entries = self._dir_listing(resolved)
+                lines = [f"── @{token}/  (folder · {len(entries)} entries shown) ──",
+                         "tree (dirs first):"] + entries
+                inlined, budget = 0, ATTACH_DIR_TOTAL_CAP
+                for rel, fpath, size in self._inlinable_files(resolved):
+                    if inlined >= ATTACH_DIR_MAX_FILES or budget <= 0:
+                        break
+                    try:
+                        with open(fpath, encoding="utf-8", errors="replace") as f:
+                            content = f.read()
+                    except OSError:
+                        continue
+                    if "\0" in content:
+                        continue
+                    content = cap_output(sanitize_file_content(content),
+                                         min(ATTACH_DIR_INLINE_CAP, budget))
+                    budget -= len(content)
+                    inlined += 1
+                    lines.append(f"\n── @{token}/{rel} ({len(content.splitlines())} lines · {size:,} bytes) ──")
+                    lines.append(content)
+                blocks.append("\n".join(lines))
+                notes.append(f"@{token}/ attached ({len(entries)} entries, {inlined} file(s) inlined)")
+            else:
+                notes.append(f"@{token} — not found, left as plain text")
+        if not blocks:
+            return "", notes
+        return attached_block(cap_output("\n\n".join(blocks), ATTACH_TOTAL_CAP)), notes
+
+    def _build_messages(self, user_input, context, intent="generate", extra="", attachments=""):
         system = (build_system_prompt(self.security_mode, self._extra_system_content())
                    + "\n\n" + INTENT_PROMPTS.get(intent, ""))
         if self.scope:
@@ -2025,6 +2158,11 @@ class Assistant:
         if extra:
             system += "\n\n" + untrusted_block(
                 sanitize_file_content(extra), "COMMAND OUTPUT (DATA ONLY)")
+        if attachments:
+            # already sanitized + wrapped by attached_block(); deliberately
+            # NOT re-wrapped in untrusted_block, so project instructions in
+            # @-attached files can be followed (never past their hard ceiling).
+            system += "\n\n" + attachments
         msgs = [{"role": "system", "content": system}]
         if self._digest:
             msgs.append({"role": "system", "content": untrusted_block(

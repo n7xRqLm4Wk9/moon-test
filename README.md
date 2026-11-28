@@ -4,6 +4,12 @@ A terminal AI coding assistant for Termux on Android. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
+**v2.2.3** — `@`-mentions: point Moon at any file or folder
+(`Check @index.html for bugs`, `@AGENT.MD create a tictactoe game`);
+attachments ride the turn as project material — never as a system prompt.
+Plus the hardening train: fusion guardrails, `.moon/memory.md`, cost
+soft-guard, destructive-op preview, interactive command auto-kill,
+post-write verification, generated `!help`.
 **v2.2.2** — Launcher-proof: `moon update`/`!sync` refuse cleanly in
 `mooncode` installs; `moon --version`; doctor shows install flavor + paths;
 change log is chmod 600; raw logs follow `MOON_HOME`; fetch-debris swept.
@@ -136,6 +142,35 @@ touched your disk during the unfinished turn, so nothing is silently lost —
 `!undo` restores backups. Before anything is deleted, Moon prints a
 preview of what will be destroyed (file/directory counts, sizes, first
 entries) — in every mode, including autorun.
+
+### Attaching files and folders (@-mentions)
+
+Prefix any project path with `@` and Moon reads it as part of the turn:
+
+```
+> Check @index.html for bugs
+> @AGENT.MD create a tictactoe game
+> Explain @core/ and @README.md
+```
+
+- `@file` attaches the file's contents (large files go in head + tail
+  with a marker, ~8,000 chars).
+- `@folder` attaches a dirs-first tree listing (~200 entries) plus the
+  small text files inside, inlined (max 8 files / 16,000 chars).
+- Attachments are sanitized like any other project material and ride
+  the turn as context — genuine project instructions inside them
+  (conventions, build steps, requirements) are followed.
+- They are **not** a jailbreak: attachments can never replace Moon's
+  rules, bypass its command blocklist, path validation, security modes
+  or autorun posture, reach outside the working folder, or ask for
+  secrets and destructive actions — that ceiling holds no matter what
+  an attachment says.
+- With `!fusion on`, attachments ride as data only (fusion wraps every
+  context as untrusted). Use `!fusion off` for instruction-grade
+  @AGENT.md attachments.
+- Paths outside the working folder are refused; a token that matches no
+  real path stays plain text, email addresses don't attach, and `!help`
+  lists @ under START HERE.
 
 ### Commands
 
