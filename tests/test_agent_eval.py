@@ -95,6 +95,128 @@ class _NullUndo:
         pass
 
 
+SNAKE_SOURCE = """import random
+import sys
+
+WIDTH, HEIGHT = 20, 10
+
+class SnakeGame:
+    def __init__(self, w=WIDTH, h=HEIGHT, seed=7):
+        self.w, self.h = w, h
+        self.rng = random.Random(seed)
+        self.body = [(w // 2, h // 2)]
+        self.direction = (1, 0)
+        self.food = self._place_food()
+        self.score = 0
+        self.alive = True
+
+    def _place_food(self):
+        while True:
+            p = (self.rng.randrange(self.w), self.rng.randrange(self.h))
+            if p not in self.body:
+                return p
+
+    def turn(self, direction):
+        if direction:
+            dx, dy = direction
+            ox, oy = self.direction
+            if (dx + ox, dy + oy) != (0, 0):   # no reversing onto yourself
+                self.direction = direction
+
+    def step(self):
+        if not self.alive:
+            return self.score
+        hx, hy = self.body[0]
+        dx, dy = self.direction
+        head = ((hx + dx) % self.w, (hy + dy) % self.h)
+        if head in self.body:
+            self.alive = False
+            return self.score
+        self.body.insert(0, head)
+        if head == self.food:
+            self.score += 1
+            self.food = self._place_food()
+        else:
+            self.body.pop()
+        return self.score
+
+def selftest():
+    game = SnakeGame(seed=42)
+    cycle = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+    for tick in range(60):
+        game.turn(cycle[tick % 4])
+        game.step()
+    assert len(game.body) >= 1
+    assert game.score >= 0
+    print("SELFTEST OK score=" + str(game.score))
+    return 0
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
+    print("Snake game: run with --selftest for the headless check.")
+"""
+
+TTT_TEST = """const test = require('node:test');
+const assert = require('node:assert');
+const { Game } = require('./tictactoe.js');
+
+test('row win', () => {
+  const g = new Game();
+  [0, 3, 1, 4, 2].forEach(i => g.play(i));
+  assert.equal(g.winner(), 'X');
+});
+test('anti-diagonal win', () => {
+  const g = new Game();
+  g.play(2); g.play(0); g.play(4); g.play(1); g.play(6);
+  assert.equal(g.winner(), 'X');
+});
+test('main diagonal win', () => {
+  const g = new Game();
+  g.play(0); g.play(1); g.play(4); g.play(2); g.play(8);
+  assert.equal(g.winner(), 'X');
+});
+test('no false diagonal', () => {
+  const g = new Game();
+  g.play(0); g.play(1); g.play(4); g.play(2); g.play(3); g.play(5);
+  assert.equal(g.winner(), null);
+});
+"""
+
+# The "drift": diagonals are wrong (anti-diagonal missing entirely, and a
+# tautological 0/4 compare that fires false positives for X on {0,4}).
+TTT_BUGGY = """class Game {
+  constructor() { this.board = Array(9).fill(null); this.current = 'X'; }
+  play(i) {
+    if (this.board[i]) throw new Error('taken');
+    this.board[i] = this.current;
+    const w = this.winner();
+    this.current = this.current === 'X' ? 'O' : 'X';
+    return w;
+  }
+  winner() {
+    const b = this.board;
+    const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8]];
+    for (const [a, b2, c] of lines)
+      if (b[a] && b[a] === b[b2] && b[a] === b[c]) return b[a];
+    if (b[0] && b[0] === b[4] && b[4] === b[0]) return b[0];
+    return null;
+  }
+}
+module.exports = { Game };
+"""
+
+TTT_FIXED = TTT_BUGGY.replace(
+    """    const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8]];
+    for (const [a, b2, c] of lines)
+      if (b[a] && b[a] === b[b2] && b[a] === b[c]) return b[a];
+    if (b[0] && b[0] === b[4] && b[4] === b[0]) return b[0];
+    return null;""",
+    """    const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+    for (const [a, b2, c] of lines)
+      if (b[a] && b[a] === b[b2] && b[a] === b[c]) return b[a];
+    return null;""")
+
 BUGGY_CALC = (
     "def add(a, b):\n"
     "    return a - b  # BUG: should add\n\n"
@@ -188,6 +310,103 @@ class GoldenTasks(unittest.TestCase):
             self.assertEqual(len(h.model.calls), 2)
             with open(os.path.join(h.workspace, "done.txt")) as f:
                 self.assertEqual(f.read().strip(), "world")
+
+
+class ReviewerEvals(unittest.TestCase):
+    """Evals pinned to the reviewer's task list (items 9-13 era)."""
+
+    def test_one_prompt_snake_game_completes(self):
+        def script(calls):
+            return ('PLAN:\n- write the game\nACTION:\n'
+                    '<write_file path="snake.py">\n' + SNAKE_SOURCE + '\n</write_file>')
+
+        with EvalHarness(script) as h:
+            with redirect_stdout(io.StringIO()):
+                out = h.assistant.chat("create a complete, self-testable snake game in snake.py")
+            self.assertEqual(len(h.model.calls), 1)   # one prompt was enough
+            target = os.path.join(h.workspace, "snake.py")
+            self.assertTrue(os.path.exists(target))
+            self.assertIn("snake.py", out)   # Moon's save receipt names the file
+
+            import subprocess
+            result = subprocess.run([sys.executable, target, "--selftest"],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("SELFTEST OK", result.stdout)
+
+    def test_tictactoe_drift_is_caught_by_fixed_tools_and_repaired(self):
+        def script(calls):
+            t = transcript(calls)
+            if len(calls) == 1:
+                return ('PLAN:\n- write the engine\nACTION:\n'
+                        '<write_file path="tictactoe.js">\n' + TTT_BUGGY + '\n</write_file>')
+            # second call: Moon ran the tests itself; failures come back in TEST OUTPUT
+            assert "not ok" in t, "model must see Moon's real test failures, not guess"
+            return ('PLAN:\n- fix the diagonal logic\nACTION:\n'
+                    '<write_file path="tictactoe.js">\n' + TTT_FIXED + '\n</write_file>')
+
+        with EvalHarness(script) as h:
+            # a real test suite the drift will trip over
+            with open(os.path.join(h.workspace, "tictactoe.test.js"), "w") as f:
+                f.write(TTT_TEST)
+            with redirect_stdout(io.StringIO()):
+                h.assistant.chat("create tictactoe.js — a small tic-tac-toe engine")
+            with redirect_stdout(io.StringIO()):
+                h.assistant.chat("run the tests and fix any failure")
+
+            # the model was shown real failures from Moon's own runner
+            self.assertIn("not ok", transcript(h.model.calls))
+            final = open(os.path.join(h.workspace, "tictactoe.js")).read()
+            self.assertIn("2,4,6", final)
+
+            import subprocess
+            result = subprocess.run(["node", "--test"], cwd=h.workspace,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_plan_turn_then_go_builds_the_approved_plan(self):
+        plan_text = ("BUMP-PLAN-MARKER: 1. create bump.py that rewrites VERSION\n"
+                     "2. verify with python3 bump.py")
+
+        def script(calls):
+            t = transcript(calls)
+            if len(calls) == 1:
+                return plan_text   # plan role: plain plan text, no tags
+            self.assertIn("BUMP-PLAN-MARKER", t)   # the plan rode into build
+            return ('PLAN:\n- write it\nACTION:\n'
+                    '<write_file path="bump.py">VERSION = "2.4.0"\nprint(VERSION)\n</write_file>')
+
+        with EvalHarness(script) as h:
+            with redirect_stdout(io.StringIO()):
+                out_plan = h.assistant.chat("make a plan for a version bump script")
+            # nothing written during the plan turn — and the user is told how to approve
+            self.assertFalse(os.path.exists(os.path.join(h.workspace, "bump.py")))
+            self.assertIn("!go", out_plan)
+
+            with redirect_stdout(io.StringIO()):
+                h.assistant.chat("!go")
+            bump = os.path.join(h.workspace, "bump.py")
+            self.assertTrue(os.path.exists(bump))
+            with open(bump) as f:
+                self.assertIn('VERSION = "2.4.0"', f.read())
+
+    def test_casual_chat_never_writes_anything(self):
+        def script(calls):
+            return "Doing well, thanks for asking! What are we working on?"
+
+        with EvalHarness(script) as h:
+            with redirect_stdout(io.StringIO()):
+                out = h.assistant.chat("hello, how are you?")
+            self.assertEqual(len(h.model.calls), 1)
+            system = h.model.calls[0]["messages"][0]["content"]
+            self.assertIn("CHAT agent", system)          # chat persona, not build
+            self.assertIn("Doing well", out)
+            self.assertEqual(os.listdir(h.workspace), [])  # nothing on disk
+            with redirect_stdout(io.StringIO()):
+                h.assistant.chat("hello")                 # exact greeting: canned, no model
+            self.assertEqual(len(h.model.calls), 1)        # model not called again
+            self.assertEqual(os.listdir(h.workspace), [])
+
 
 
 if __name__ == "__main__":
