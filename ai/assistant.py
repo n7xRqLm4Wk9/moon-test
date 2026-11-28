@@ -1,5 +1,6 @@
 from __future__ import annotations
 import difflib
+import fnmatch
 import re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -1844,6 +1845,103 @@ class Assistant:
         raw, _ = call_resilient(msgs, get_active_model(), max_tokens=1200, retries=1)
         return str(raw)[:6000]
 
+    # ── read-only tools: grep / glob (regex + filename search) ─────────────
+    def _walk_scope(self, sub: str):
+        """Resolve an optional subdirectory to a validated absolute path."""
+        base = os.path.join(self.root, sub) if sub else self.root
+        safe, resolved = validate_path(base, self.root, self.config)
+        if not safe:
+            return None, None, f"blocked path (outside working folder): {sub}"
+        if not os.path.isdir(resolved):
+            return None, None, f"not a directory: {sub or '.'}"
+        return base, resolved, None
+
+    def _tool_grep(self, args: dict) -> str:
+        pattern = str(args.get("pattern", "")).strip()
+        if len(pattern) < 2:
+            return "grep needs a pattern of at least 2 characters"
+        sub = str(args.get("path", "")).strip()
+        file_glob = str(args.get("glob", "")).strip()
+        ic_raw = args.get("ignore_case", True)
+        ignore_case = ic_raw if isinstance(ic_raw, bool) else str(ic_raw).lower() not in ("0", "false", "no", "off")
+        _, resolved, err = self._walk_scope(sub)
+        if err:
+            return err
+        flags = re.IGNORECASE if ignore_case else 0
+        try:
+            rx = re.compile(pattern, flags)
+        except re.error:
+            rx = re.compile(re.escape(pattern), flags)
+        results, files_scanned, truncated = [], 0, False
+        for root_, dirs, files in os.walk(resolved):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            for fname in files:
+                if file_glob and not fnmatch.fnmatch(fname, file_glob):
+                    continue
+                fp = os.path.join(root_, fname)
+                try:
+                    if os.path.getsize(fp) > 1_000_000:
+                        continue
+                except OSError:
+                    continue
+                files_scanned += 1
+                try:
+                    with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                        for i, line in enumerate(f, 1):
+                            if rx.search(line):
+                                rel = os.path.relpath(fp, self.workspace)
+                                results.append(f"{rel}:{i}: {line.rstrip()[:200]}")
+                                if len(results) >= 50:
+                                    truncated = True
+                                    break
+                except Exception:
+                    continue
+                if truncated:
+                    break
+            if truncated:
+                break
+        if not results:
+            return f"no matches for pattern '{pattern}' ({files_scanned} files scanned)"
+        head = f"{len(results)} match(es) for pattern '{pattern}'"
+        head += " (truncated at 50)" if truncated else ""
+        return head + "\n" + "\n".join(results)
+
+    def _tool_glob(self, args: dict) -> str:
+        pattern = str(args.get("pattern", "")).strip()
+        if not pattern:
+            return "glob needs a pattern like '*.py'"
+        if ".." in pattern.replace("\\", "/").split("/"):
+            return "glob pattern cannot contain '..'"
+        sub = str(args.get("path", "")).strip()
+        _, resolved, err = self._walk_scope(sub)
+        if err:
+            return err
+        pat = pattern.replace("\\", "/").lstrip("./")
+        has_slash = "/" in pat
+        recursive = pat.startswith("**/")
+        matches, scanned = [], 0
+        for root_, dirs, files in os.walk(resolved):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            for fname in files:
+                fp = os.path.join(root_, fname)
+                rel = os.path.relpath(fp, resolved).replace(os.sep, "/")
+                scanned += 1
+                if has_slash:
+                    hit = fnmatch.fnmatch(rel, pat)
+                    if not hit and recursive:
+                        hit = fnmatch.fnmatch(rel, pat[3:])   # '**/x' also matches top-level x
+                else:
+                    hit = fnmatch.fnmatch(fname, pat)
+                if hit:
+                    out_rel = os.path.relpath(fp, self.workspace)
+                    matches.append(out_rel)
+                    if len(matches) >= 200:
+                        return ("200 match(es) (truncated at 200)\n"
+                                + "\n".join(sorted(matches)))
+        if not matches:
+            return f"no files match '{pattern}' ({scanned} files scanned)"
+        return f"{len(matches)} match(es) for '{pattern}'\n" + "\n".join(sorted(matches))
+
     # ── read-only tools: search_code / list_dir ─────────────────────────────
     def _tool_search_code(self, args: dict) -> str:
         query = str(args.get("query", "")).strip()
@@ -1942,6 +2040,8 @@ class Assistant:
             if name == "read_file":     return self._tool_read(args)
             if name == "run_cmd":       return self._tool_run(args)
             if name == "search_code":  return self._tool_search_code(args)
+            if name == "grep":         return self._tool_grep(args)
+            if name == "glob":         return self._tool_glob(args)
             if name == "list_dir":     return self._tool_list_dir(args)
             if name == "delete_file":   return self._tool_delete(args)
             if name == "delegate":

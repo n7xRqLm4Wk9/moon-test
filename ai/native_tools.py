@@ -58,6 +58,30 @@ TOOL_SPECS = (
         },
         "required": ["query"],
     }),
+    ("grep", "Regex (or literal) search over file contents. Returns rel:line matches (max 50).", {
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string",
+                        "description": "Regex; falls back to a literal search if it does not compile"},
+            "path": {"type": "string",
+                     "description": "Optional subdirectory to scope the search"},
+            "glob": {"type": "string",
+                     "description": "Optional filename glob filter, e.g. '*.py' (matched against basenames)"},
+            "ignore_case": {"type": "boolean",
+                            "description": "Case-insensitive matching (default true)"},
+        },
+        "required": ["pattern"],
+    }),
+    ("glob", "Find files by glob pattern. Paths are returned relative to the working folder (max 200).", {
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string",
+                        "description": "Glob like '*.py', 'src/**/*.py' or '**/*.py' — '*' also matches path separators"},
+            "path": {"type": "string",
+                     "description": "Optional subdirectory to scope the search"},
+        },
+        "required": ["pattern"],
+    }),
     ("list_dir", "List entries of a directory inside the working folder.", {
         "type": "object",
         "properties": {
@@ -136,7 +160,9 @@ JSON_PROTOCOL_PROMPT = (
     '{"tool_calls": [{"tool": "<name>", "args": {...}}]}\n'
     "Available tools: write_file{path, content} · edit_file{path, old, new} · "
     "read_file{path} · run_cmd{cmd} · delete_file{path} · "
-    "search_code{query, path?} · list_dir{path?} · delegate{task, files?, role?}.\n"
+    "search_code{query, path?} · grep{pattern, path?, glob?, ignore_case?} ·\n"
+    "glob{pattern, path?} · read_file{path} · list_dir{path?} ·\n"
+    "delegate{task, files?, role?}.\n"
     "Use tools for actions. Never invent tool names. If you need no tool, "
     "reply in plain prose (or with <write_file> tags as usual) — no JSON wrapper."
 )

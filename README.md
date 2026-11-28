@@ -399,9 +399,13 @@ that already arrived and applies no partial file edits.
 Models whose ids start with `z-ai/`, `anthropic/` or `openai/` (plus direct
 `claude-*` / `gpt-*` ids) can use Moon's native tools instead of the usual
 `<write_file>` tags: `write_file`, `edit_file` (exact, unique match),
-`read_file`, `search_code` (grep-style, max 50 matches), `list_dir`
-(dirs first, max 200 entries), `run_cmd`, `delete_file` and `delegate`.
-`search_code` and `list_dir` are read-only. Every one goes through the
+`read_file`, `search_code` (case-insensitive substring, max 50 matches),
+`grep` (regex with literal fallback, optional `glob` filename filter and
+`ignore_case`, max 50 matches), `glob` (find files by pattern — `*.py`,
+`src/**/*.py`, `**/*.py` — max 200 paths, no file contents read),
+`list_dir` (dirs first, max 200 entries), `run_cmd`, `delete_file` and
+`delegate`. `search_code`, `grep`, `glob`, `read_file` and `list_dir` are
+read-only. Every one goes through the
 same path validation, command guard, undo backups and confirmation
 prompts as tag mode. `!tools auto|on|off` controls this (persisted); in
 `auto`, any model tagged `tools` in the built-in list (plus the usual
