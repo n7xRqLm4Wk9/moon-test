@@ -396,6 +396,17 @@ that already arrived and applies no partial file edits.
 
 ## Native tools and helpers
 
+## Context modes
+
+`!context full` (default) pre-attaches the context Moon always used: file
+contents for files you mention, plus the project tree when your question
+warrants it. `!context lazy` attaches nothing up front — the model pulls
+files on demand with its tools (`read_file`, `grep`, `glob`, `list_dir`).
+Lazy keeps free/small models lean and is best with tool-capable models;
+git status still rides along in both modes (tiny, and every turn wants it).
+The setting is persisted. `!context` with no arguments shows the current
+mode; `/context` works too.
+
 Models whose ids start with `z-ai/`, `anthropic/` or `openai/` (plus direct
 `claude-*` / `gpt-*` ids) can use Moon's native tools instead of the usual
 `<write_file>` tags: `write_file`, `edit_file` (exact, unique match),

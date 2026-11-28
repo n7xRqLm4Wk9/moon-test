@@ -157,6 +157,7 @@ class AssistantConfig:
     agentic: bool = True
     websearch: bool = False
     tools_mode: str = "auto"       # auto | on | off
+    context_mode: str = "full"     # full = pre-attach files/tree · lazy = on-demand via tools
     subagents: bool = False
 
 # Legacy default workspace (used only as an extra allowed prefix for backward compat)
@@ -374,6 +375,7 @@ SLASH_ALIASES = {
     "/security": "!security", "/file":  "!file", "/folder": "!folder",
     "/agentic": "!agentic",
     "/mode": "!mode",
+    "/context": "!context",
 }
 
 _THINK_LABELS = [
@@ -678,6 +680,7 @@ def _help_groups():
             ("!fusion on|off|auto", "planner + executor models"),
             ("!mode [chat|plan|build|review|auto]", "agent role selector — /mode works too"),
             ("!go", "approve the stored plan and switch to build"),
+            ("!context lazy|full", "on-demand files (tools) vs pre-attached context"),
             ("!mode model <role> <key|off>", "pin a model to a role"),
             ("!agentic true/false", "multi-step fix loop"),
             ("!autorun true/false", "run AI commands without asking"),
@@ -782,10 +785,13 @@ class Assistant:
             # does out of the box, it spends real OpenRouter credits.
             websearch=bool(self.session.get_setting("websearch", False)),
             tools_mode=str(self.session.get_setting("tools_mode", "auto")).lower(),
+            context_mode=str(self.session.get_setting("context_mode", "full")).lower(),
             subagents=bool(self.session.get_setting("subagents", False)),
         )
         if self.config.tools_mode not in ("auto", "on", "off"):
             self.config.tools_mode = "auto"
+        if self.config.context_mode not in ("lazy", "full"):
+            self.config.context_mode = "full"
         # Per-model tool protocol — detected once, cached on disk
         # (config/tool_protocol_cache.json). Order: native → json → tags.
         try:
@@ -1405,6 +1411,22 @@ class Assistant:
                 return (f"  websearch: {state}  {DIM}(use !websearch true/false){RST}\n"
                         f"{DIM}  live search the model can invoke itself — costs credits, "
                         f"different from !searchmode (free URL-paste fetching){RST}")
+        if low.startswith("!context"):
+            parts = low.split()
+            if len(parts) == 1:
+                state = self.config.context_mode
+                return (f"  context: {OR}{state}{RST}  {DIM}(!context lazy|full){RST}\n"
+                        f"{DIM}  full = mentioned files + project tree pre-attached · "
+                        f"lazy = on-demand via tools{RST}")
+            arg = parts[1]
+            if arg not in ("lazy", "full"):
+                return f"{YL}  usage: !context lazy|full{RST}"
+            self.config.context_mode = arg
+            self.session.set_setting("context_mode", arg)
+            self._log_change("setting", f"context {arg}")
+            hint = ("files pre-attached as usual" if arg == "full"
+                    else "nothing pre-attached — model pulls via read_file/grep/glob")
+            return f"{GRN}  ✓ context: {arg}{RST} {DIM}(saved — {hint}){RST}"
         if low.startswith("!tools"):
             parts = user_input.strip().split()
             mode = parts[1].lower() if len(parts) > 1 else ""
@@ -1529,8 +1551,13 @@ class Assistant:
                      if os.path.exists(os.path.join(self.workspace, f))]
         status("Thinking")
         agent_header(user_input[:60])
-        context = self.ctx.build_context(user_input, self.scope,
-                                         model=get_active_model())
+        if self.config.context_mode == "lazy":
+            # On-demand: nothing pre-attached — the model pulls files with its
+            # tools (read_file/grep/glob/list_dir) or asks for them.
+            context = ""
+        else:
+            context = self.ctx.build_context(user_input, self.scope,
+                                             model=get_active_model())
         git_ctx = get_git_context(self.workspace, max_chars=400)
         if git_ctx:
             context = git_ctx + ("\n\n" + context if context else "")
@@ -2521,6 +2548,11 @@ class Assistant:
             system += ("\n\nAPPROVED PLAN — the person approved this plan. "
                        "Implement it faithfully, step by step:\n"
                        + cap_output(plan_context, 6000))
+        if self.config.context_mode == "lazy":
+            system += ("\n\nLAZY CONTEXT: project files are NOT pre-attached to "
+                       "this turn. Pull what you need with your tools "
+                       "(read_file, grep, glob, list_dir) instead of guessing; "
+                       "if a tool cannot reach it, say what you need.")
         if self.scope:
             system += (f"\n\nWORKING FOLDER: the person has focused Moon on "
                        f"'{self.scope}/' inside the project. Read/write/create/delete only "
