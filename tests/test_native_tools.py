@@ -78,7 +78,9 @@ class TestWireFormats(unittest.TestCase):
                 [{"role": "system", "content": "You are Moon."},
                  {"role": "user", "content": "hi"}],
                 "claude-3-5-haiku-20241022", tools=openai_tools(), retries=1, native=True)
-        self.assertEqual(captured["body"]["system"], "You are Moon.")
+        system_blocks = captured["body"]["system"]
+        self.assertEqual(system_blocks[0]["text"], "You are Moon.")
+        self.assertEqual(system_blocks[0]["cache_control"], {"type": "ephemeral"})
         self.assertIn("input_schema", captured["body"]["tools"][0])
         self.assertEqual(result.content, "sure")
         self.assertEqual(result.tool_calls[0]["arguments"], {"path": "a.py"})

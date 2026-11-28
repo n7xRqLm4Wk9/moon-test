@@ -47,6 +47,7 @@ class EvalHarness:
     def __init__(self, script_fn):
         self.model = ScriptedModel(script_fn)
         self.workspace = tempfile.mkdtemp(prefix="moon-agent-eval-")
+        self._state_dir = tempfile.mkdtemp(prefix="moon-moon-home-")
 
     def __enter__(self):
         self._patchers = [
@@ -54,7 +55,7 @@ class EvalHarness:
             patch.object(assistant_module, "UndoManager",
                          lambda *a, **k: _NullUndo()),
             patch.object(assistant_module, "call_resilient", self.model),
-            patch.dict(os.environ, {"MOON_CHANGE_LOG": "0"}),
+            patch.dict(os.environ, {"MOON_CHANGE_LOG": "0", "MOON_HOME": self._state_dir}),
         ]
         for p in self._patchers:
             p.start()
@@ -68,6 +69,7 @@ class EvalHarness:
         for p in reversed(self._patchers):
             p.stop()
         shutil.rmtree(self.workspace, ignore_errors=True)
+        shutil.rmtree(self._state_dir, ignore_errors=True)
         return False
 
 

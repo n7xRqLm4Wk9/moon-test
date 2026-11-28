@@ -311,6 +311,32 @@ def test_connection() -> tuple[bool, str]:
         return False, str(e)
 
 
+def apply_prompt_caching(body: dict, provider: str, model: str) -> None:
+    """Mark the stable system prefix for prompt caching where supported.
+
+    - anthropic (direct API): body["system"] becomes a content-block list
+      with cache_control ephemeral — the 5-minute cache TTL covers a full
+      observe→continue tool session.
+    - OpenRouter with an anthropic/* model: system message content becomes
+      a content-block list; OpenRouter passes cache_control through.
+    - Everything else is a no-op. OpenAI caches prompts automatically;
+      Gemini needs a separate context-cache API Moon doesn't use.
+    """
+    ephemeral = {"type": "ephemeral"}
+    if provider == "anthropic":
+        sys_val = body.get("system")
+        if isinstance(sys_val, str) and sys_val.strip():
+            body["system"] = [{"type": "text", "text": sys_val,
+                               "cache_control": ephemeral}]
+        return
+    if provider == "openrouter" and (model or "").lower().startswith("anthropic/"):
+        for m in body.get("messages", []):
+            content = m.get("content")
+            if m.get("role") == "system" and isinstance(content, str) and content.strip():
+                m["content"] = [{"type": "text", "text": content,
+                                 "cache_control": ephemeral}]
+
+
 def _anthropic_messages(messages: list) -> list:
     """Translate OpenAI tool-result messages into Anthropic content blocks."""
     out = []
@@ -414,6 +440,7 @@ def call_openrouter(messages: list, model: str,
             body["system"] = "\n\n".join(str(p) for p in system_parts)
             body["messages"] = [m for m in wire_messages
                                 if not (isinstance(m, dict) and m.get("role") == "system")]
+    apply_prompt_caching(body, provider, model)
     # Always max reasoning for models that support it
     if model in REASONING_MODELS and provider == "openrouter":
         body["reasoning"] = {"effort": "high"}

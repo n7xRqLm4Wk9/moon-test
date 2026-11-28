@@ -59,6 +59,7 @@ class FakeModelHarness:
         self.workspace = workspace or tempfile.mkdtemp(prefix="moon-fake-model-")
         self.store = FakeStore()
         self.undo = FakeUndo()
+        self._state_dir = tempfile.mkdtemp(prefix="moon-moon-home-")
         self._patchers = []
 
     def __enter__(self):
@@ -66,7 +67,7 @@ class FakeModelHarness:
             patch.object(assistant_module, "SessionStore", lambda: self.store),
             patch.object(assistant_module, "UndoManager", lambda *a, **k: self.undo),
             patch.object(assistant_module, "call_resilient", self.model),
-            patch.dict(os.environ, {"MOON_CHANGE_LOG": "0"}),
+            patch.dict(os.environ, {"MOON_CHANGE_LOG": "0", "MOON_HOME": self._state_dir}),
         ]
         for p in self._patchers:
             p.start()
@@ -78,4 +79,5 @@ class FakeModelHarness:
             p.stop()
         if self._own_workspace:
             shutil.rmtree(self.workspace, ignore_errors=True)
+        shutil.rmtree(self._state_dir, ignore_errors=True)
         return False

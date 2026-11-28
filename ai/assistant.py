@@ -23,7 +23,8 @@ from core.cost_tracker import CostTracker
 from core.analyser import lint_file, find_logs, tail_log, fmt_lint, RUNNERS, cmd_timeout, PROJECT_BUILD_FILES
 from core.web_fetch import build_url_context, extract_urls
 from core.session_store import SessionStore
-from core.sanitize import sanitize_file_content, untrusted_block
+import core.checkpoint as checkpoint
+from core.sanitize import sanitize_file_content, untrusted_block, cap_output
 from core.cmd_guard import check_command
 from core.reply_parser import count_code_lines, parse_writes
 from core.remote_policy import check_remote_command
@@ -698,6 +699,8 @@ class Assistant:
         self.undo      = UndoManager(workspace)
         self.change_logger = ChangeLogger()
         self.history:  list[dict] = []
+        self._digest:  list[str] = []   # compacted older turns (see _fold_pair_into_digest)
+        self._current_input: str = ""
         self.thinking  = Thinking()
         self._indexed  = False
         self.tracker.set_model(get_active_model())
@@ -1003,7 +1006,29 @@ class Assistant:
 
     # ── Main entry ───────────────────────────────────────────────────────────────
     def chat(self, user_input: str) -> str:
+        """Public entry point: surface any interrupted-turn checkpoint once,
+        then guarantee it is cleared on every exit path (finally, so even
+        an exception mid-turn can't leak a stale notice into the next one)."""
+        pending = checkpoint.consume(self.workspace)
+        if pending:
+            files = pending.get("files") or []
+            cmds = pending.get("commands") or []
+            print(f"{YL}  ⚠ your last turn was interrupted{RST}")
+            if files:
+                shown = ", ".join(files[:6])
+                if len(files) > 6:
+                    shown += f" (+{len(files) - 6} more)"
+                print(f"{DIM}    files touched: {shown} · type !undo to revert{RST}")
+            if cmds:
+                print(f"{DIM}    commands run: {'; '.join(cmds[:3])}{RST}")
+        try:
+            return self._chat_impl(user_input)
+        finally:
+            checkpoint.clear()
+
+    def _chat_impl(self, user_input: str) -> str:
         user_input = user_input.strip()
+        self._current_input = user_input
         if not user_input: return ""
 
         low = user_input.lower().strip()
@@ -1030,6 +1055,7 @@ class Assistant:
         if low in ("!tree","tree"):           return f"{DIM}{self.scanner.tree()}{RST}"
         if low in ("!clear","clear"):
             self.history.clear()
+            self._digest.clear()
             return f"{DIM}  [history cleared]{RST}"
         if low in ("!undo","undo"):           return self.undo.undo()
         if low.startswith("!instructions"):
@@ -1303,8 +1329,9 @@ class Assistant:
         self.tracker.track(msgs, raw)
         self.history.append({"role": "user",     "content": user_input})
         self.history.append({"role": "assistant", "content": compact_for_history(raw)})
-        if len(self.history) > MAX_HISTORY * 2:
-            self.history = self.history[-(MAX_HISTORY * 2):]
+        while len(self.history) > MAX_HISTORY * 2:
+            self._fold_pair_into_digest(self.history[:2])
+            del self.history[:2]
 
         # ── Agentic loop vs single-pass ──────────────────────────────────────────
         if self.config.agentic and intent in ("generate", "patch", "test", "debug"):
@@ -1327,7 +1354,12 @@ class Assistant:
             return None
         if model in self._tools_unsupported:
             return None
-        if self.config.tools_mode == "on" or supports_native_tools(model):
+        if self.config.tools_mode == "on":
+            return model
+        # Curated tag wins: every MODELS entry tagged "tools" is known to
+        # speak the native schema, which the bare prefix heuristic misses
+        # (poolside/, moonshotai/, nvidia/, qwen/ ...).
+        if supports_native_tools(model) or "tools" in get_active_tags():
             return model
         return None
 
@@ -1344,6 +1376,7 @@ class Assistant:
         rel = os.path.relpath(resolved, self.workspace)
         self.fm.write(rel, content, silent=True)
         self.undo.save_manifest()
+        self._note_checkpoint(files=[rel])
         lines = len(content.splitlines())
         self._log_change("write", f"wrote {path}", f"{lines} lines · {resolved}")
         return f"wrote {path} ({lines} lines)"
@@ -1363,6 +1396,7 @@ class Assistant:
         self.undo.backup(resolved)
         self.fm.write(rel, content.replace(old, new, 1), silent=True)
         self.undo.save_manifest()
+        self._note_checkpoint(files=[rel])
         self._log_change("patch", f"edited {path}", resolved)
         return f"edited {path} (1 exact match replaced)"
 
@@ -1384,8 +1418,10 @@ class Assistant:
             return f"blocked remote command: {why}"
         if self.config.autorun and self.security_mode != "high":
             result = self._shell(cmd)
+            self._note_checkpoint(commands=[cmd])
         elif confirm_cmd(cmd):
             result = self._shell(cmd)
+            self._note_checkpoint(commands=[cmd])
         else:
             return "skipped: command declined"
         self._log_change("command", cmd[:160], result[:300])
@@ -1551,7 +1587,7 @@ class Assistant:
                 msgs.append({"role": "user", "content": [
                     {"type": "tool_result",
                      "tool_call_id": c.get("id") or f"tool-{i}",
-                     "content": str(out)[:8000]}
+                     "content": cap_output(str(out), 8000)}
                     for i, (c, out) in enumerate(zip(calls, outputs))]})
             else:
                 msgs.append({
@@ -1565,7 +1601,7 @@ class Assistant:
                 for c, out in zip(calls, outputs):
                     msgs.append({"role": "tool",
                                  "tool_call_id": c.get("id") or "tool",
-                                 "content": str(out)[:8000]})
+                                 "content": cap_output(str(out), 8000)})
             self.thinking.start(f"Tool results ({turn + 1}/4)")  # spinner back on
             try:
                 result = call_openrouter(msgs, model, max_tokens=max_tokens,
@@ -1591,10 +1627,12 @@ class Assistant:
         tool_line("", "Bash", cmd, running=False)
         if self.config.autorun and self.security_mode != "high":
             result = self._shell(cmd)
+            self._note_checkpoint(commands=[cmd])
             self._log_change("command", cmd[:160], result[:300])
             return "ok", result
         if confirm_cmd(cmd):
             result = self._shell(cmd)
+            self._note_checkpoint(commands=[cmd])
             self._log_change("command", cmd[:160], result[:300])
             return "ok", result
         self._log_change("command", f"declined: {cmd[:140]}")
@@ -1619,7 +1657,7 @@ class Assistant:
             observations = []
             for cmd in commands:
                 _status, result = self._run_cmd_tag(cmd)
-                observations.append(f"$ {cmd}\n{plain(result)}")
+                observations.append(f"$ {cmd}\n{cap_output(plain(result))}")
             if round_no == 4:
                 # Already executed; never run these tags a second time, and
                 # drop the scaffold from the round that just ran so it isn't
@@ -1742,17 +1780,51 @@ class Assistant:
             self._log_change("model", f"automatic fallback — {note}")
         return content
 
+    # ── History digest (rolling summary, no model call) ────────────────────────
+    def _fold_pair_into_digest(self, pair: list) -> None:
+        """Fold one dropped history pair into the compact running digest.
+
+        Deterministic and offline: the user's line is truncated, the assistant
+        line was already compacted by compact_for_history() before storage.
+        Bounded to the newest ~40 entries / ~4,000 chars.
+        """
+        if not pair:
+            return
+        digest = getattr(self, "_digest", None)
+        if digest is None:
+            digest = self._digest = []
+        user = plain(str(pair[0].get("content", ""))) if pair[0].get("role") == "user" else ""
+        asst = plain(str(pair[-1].get("content", ""))) if pair[-1].get("role") == "assistant" else ""
+        user = re.sub(r"\s+", " ", user)[:140]
+        asst = re.sub(r"\s+", " ", asst)[:220]
+        if user or asst:
+            digest.append(f"- you: {user} | moon: {asst}")
+        del digest[:-40]
+        while sum(len(l) for l in digest) > 4000 and digest:
+            digest.pop(0)
+
+    def _note_checkpoint(self, files: list | None = None,
+                         commands: list | None = None) -> None:
+        """Merge mutating actions into the mid-turn checkpoint file."""
+        checkpoint.save(self.workspace, self._current_input,
+                        files=files, commands=commands)
+
     def _recent_history(self) -> list[dict]:
         """Newest history pairs, trimmed to a rough character budget.
 
         A long session of multi-file edits could otherwise exceed the
         model's context window even with MAX_HISTORY turns.
         """
+        # Fold history pairs that exceed the char budget into the rolling
+        # digest instead of dropping them on the floor. Mutating self.history
+        # here is safe — the same fold happens at the hard-cap site in chat().
+        while (len(self.history) >= 2
+               and sum(len(str(m.get("content", ""))) for m in self.history)
+               > HISTORY_CHAR_BUDGET):
+            self._fold_pair_into_digest(self.history[:2])
+            del self.history[:2]
         recent = self.history[-(MAX_HISTORY * 2):]
         total = sum(len(str(m.get("content", ""))) for m in recent)
-        while len(recent) >= 2 and total > HISTORY_CHAR_BUDGET:
-            total -= sum(len(str(m.get("content", ""))) for m in recent[:2])
-            recent = recent[2:]
         if recent and total > HISTORY_CHAR_BUDGET:
             return []  # one oversized message; don't send it again
         return recent
@@ -1775,6 +1847,12 @@ class Assistant:
             system += "\n\n" + untrusted_block(
                 sanitize_file_content(extra), "COMMAND OUTPUT (DATA ONLY)")
         msgs = [{"role": "system", "content": system}]
+        if self._digest:
+            msgs.append({"role": "system", "content": untrusted_block(
+                "Earlier this session, compacted (oldest first). Files and edits "
+                "mentioned here are already on disk — re-read them if needed:\n"
+                + "\n".join(self._digest),
+                "SESSION DIGEST (DATA ONLY)")})
         msgs += self._recent_history()
         msgs.append({"role": "user", "content": user_input})
         return msgs
@@ -1900,6 +1978,8 @@ class Assistant:
             self._log_change("write", f"wrote {spec.path}",
                              f"{lines_n} lines · {resolved}")
         self.undo.save_manifest()
+        if files_written:
+            self._note_checkpoint(files=[p for p, _ in files_written])
         # run_cmd — same guard/confirmation as the observe loop
         for m in RUN_CMD_RE.finditer(response):
             _status, result = self._run_cmd_tag(m.group(1))
@@ -1919,6 +1999,7 @@ class Assistant:
             out.append(f"{GRN}  ✓{RST} {WB}{result}{RST}")
             if not result.startswith("[error]"):
                 self._log_change("delete", f"deleted {path}", resolved)
+                self._note_checkpoint(files=[path])
         remaining = re.sub(r'<delete_file[^>]+/?>', '', remaining)
 
         if receipt:
@@ -2090,6 +2171,75 @@ class Assistant:
         return "\n".join(summary)
 
     # ── Tool loop ────────────────────────────────────────────────────────────────
+    # Strongest FREE coding models in the curated list, in order. Paid
+    # models are never auto-selected — that would spend money without asking.
+    FIX_ESCALATION_KEYS = ("32", "37", "39", "6", "28", "38")
+
+    def _escalation_model(self) -> str | None:
+        """Next stronger FREE coding model that isn't the one that just failed."""
+        current = (get_active_model() or "").lower()
+        for key in self.FIX_ESCALATION_KEYS:
+            entry = MODELS.get(key)
+            if not entry:
+                continue
+            if "free" not in entry.get("tags", []):
+                continue
+            mid = entry.get("id", "")
+            if mid and mid.lower() != current:
+                return mid
+        return None
+
+    def _escalated_fix(self, runnable, errors) -> tuple[list, bool]:
+        """One extra fix attempt on a stronger free model, only invoked after
+        the normal fix loop has given up. Writes go through the same
+        _process() path (undo backups + receipts) as any other fix."""
+        out = []
+        esc = self._escalation_model()
+        if not esc:
+            out.append(f"{RED}  ✗ max fix attempts reached{RST} "
+                       f"{DIM}(no stronger free model to escalate to){RST}")
+            return out, False
+        label = next((e.get("label", esc).split("(")[0].strip()
+                      for e in MODELS.values() if e.get("id") == esc), esc)
+        out.append(f"{YL}  ⇧ escalating to {label} for one last fix (free){RST}")
+        files_ctx = sanitize_file_content("\n".join(
+            f"{p}:\n" + self.fm.read_capped(p, 1200)
+            for p in runnable if self.fm.exists(p)
+        ))
+        fix_msgs = [
+            {"role": "system", "content": build_system_prompt(self.security_mode, self._extra_system_content())},
+            {"role": "user",   "content":
+                "Fix ALL errors. Use write_file tags only.\n\n"
+                + untrusted_block(
+                    "\n\n".join(f"[{p}]\n{cap_output(e, 3000)}" for p, e in errors.items()),
+                    "ERRORS (DATA ONLY)")
+                + "\n\n" + untrusted_block(files_ctx, "FILES (DATA ONLY)")}
+        ]
+        self.thinking.start(f"Escalating: {label}...")
+        try:
+            fix_raw = call_openrouter(fix_msgs, esc, max_tokens=16000, retries=1)
+        except Exception as e:
+            out.append(f"{DIM}  escalation unavailable: {type(e).__name__}{RST}")
+            return out, False
+        finally:
+            self.thinking.stop()
+        fix_out, _ = self._process(fix_raw)
+        if fix_out:
+            out.append(fix_out)
+        # Re-verify with the same runner used by the loop.
+        remaining = 0
+        for path in runnable:
+            full = path if os.path.isabs(path) else os.path.join(self.workspace, path)
+            if not os.path.exists(full):
+                continue
+            if self._run_capture(full)["error"]:
+                remaining += 1
+        if remaining:
+            out.append(f"{RED}  ✗ escalation did not fix it{RST}")
+            return out, False
+        out.append(f"{GRN}  ✓ ran OK after escalation{RST}")
+        return out, True
+
     def _tool_loop(self, prev_result: str) -> str:
         out_lines = [prev_result] if prev_result else []
         written   = re.findall(r'✓\s+(\S+\.\w+)', prev_result or "")
@@ -2118,7 +2268,8 @@ class Assistant:
                     out_lines.append(f"  {DIM}{line}{RST}")
 
             if attempt == MAX_FIX_LOOPS:
-                out_lines.append(f"{RED}  ✗ max fix attempts reached{RST}")
+                esc_lines, _fixed = self._escalated_fix(runnable, errors)
+                out_lines.extend(esc_lines)
                 break
 
             out_lines.append(f"{DIM}  ↻ fixing... ({attempt}/{MAX_FIX_LOOPS}){RST}")
@@ -2132,7 +2283,7 @@ class Assistant:
                 {"role": "user",   "content":
                     "Fix ALL errors. Use write_file tags only.\n\n"
                     + untrusted_block(
-                        "\n\n".join(f"[{p}]\n{e}" for p, e in errors.items()),
+                        "\n\n".join(f"[{p}]\n{cap_output(e, 3000)}" for p, e in errors.items()),
                         "ERRORS (DATA ONLY)")
                     + "\n\n" + untrusted_block(files_ctx, "FILES (DATA ONLY)")}
             ]
@@ -2536,6 +2687,7 @@ class Assistant:
             except OSError as e:
                 return f"{RED}  ✗ could not delete {path}: {e}{RST}"
             self._log_change("delete", f"deleted {path}", resolved)
+            self._note_checkpoint(files=[path])
             return f"{GRN}  ✓{RST} {WB}deleted: {path}{RST}"
         return f"{DIM}  [cancelled]{RST}"
 

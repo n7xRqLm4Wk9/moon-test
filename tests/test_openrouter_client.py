@@ -61,7 +61,8 @@ class TestAnthropicRequest(unittest.TestCase):
 
         body = captured["body"]
         self.assertEqual(out, "hi")
-        self.assertEqual(body["system"], "You are Moon.")
+        self.assertEqual(body["system"][0]["text"], "You are Moon.")
+        self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"})
         self.assertEqual(body["messages"], [{"role": "user", "content": "hello"}])
         self.assertNotIn("Authorization", captured["headers"])
         self.assertEqual(captured["headers"]["X-api-key"], "sk-ant-test")

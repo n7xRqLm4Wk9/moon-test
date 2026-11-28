@@ -130,6 +130,11 @@ Just type what you want:
 > explain how the context engine works
 ```
 
+If Moon is interrupted mid-turn (Ctrl+C, the terminal dying, a crash), the
+next launch prints a one-time warning listing the files and commands that
+touched your disk during the unfinished turn, so nothing is silently lost —
+`!undo` restores backups.
+
 ### Commands
 
 | Command | Description |
@@ -276,7 +281,10 @@ OpenRouter's free-tier lineup changes week to week as providers rotate
 capacity. If your active model has gone stale, Moon automatically
 retries on a different free model and switches to it for the rest of
 the session — you'll see a one-line note when that happens instead of
-a raw error.
+a raw error. If the post-edit fix loop (`moon doctor` shows the setting,
+`!agentic true/false` toggles it) can't fix a file after 3 tries, Moon
+makes exactly one escalated attempt on a stronger free coding model
+before giving up — paid models are never auto-selected.
 
 ## Timeouts and streaming
 
@@ -296,7 +304,10 @@ Models whose ids start with `z-ai/`, `anthropic/` or `openai/` (plus direct
 (dirs first, max 200 entries), `run_cmd`, `delete_file` and `delegate`.
 `search_code` and `list_dir` are read-only. Every one goes through the
 same path validation, command guard, undo backups and confirmation
-prompts as tag mode. `!tools auto|on|off` controls this (persisted); if an
+prompts as tag mode. `!tools auto|on|off` controls this (persisted); in
+`auto`, any model tagged `tools` in the built-in list (plus the usual
+`z-ai/`, `anthropic/`, `openai/` prefixes and direct `claude-*`/`gpt-*`
+ids) uses native tools — the curated tag is the source of truth. If an
 API rejects `tools`, that model is marked unsupported for the session and
 Moon silently returns to tags. `!subagents on|off` allows up to three
 tool-less helper calls in parallel, each capped at 6,000 characters.
@@ -322,7 +333,14 @@ Run the stdlib suite with `python3 -m unittest discover -s tests`. This
 includes an offline golden-task eval (`tests/test_agent_eval.py`) that drives
 the whole agent loop end-to-end — fix-a-bug, create-a-file, plan-only re-ask,
 and a destructive-command refusal — against a scripted model, so loop-level
-regressions fail even when the unit pieces still pass. The GitHub Actions
+regressions fail even when the unit pieces still pass. Oversized command
+output is capped head/tail with error lines rescued (`core/sanitize.py:
+cap_output`), over-budget session history folds into a bounded offline
+digest instead of being dropped, and mid-turn file/command actions are
+checkpointed to `$MOON_HOME/config/checkpoint.json` so an interrupted turn
+is reported once on the next start. Anthropic requests get
+`cache_control` on the system prefix (prompt caching); OpenAI caches
+automatically. The GitHub Actions
 equivalent is kept at `docs/ci-tests.yml`; copy it to
 `.github/workflows/tests.yml` when the GitHub token has the `workflows`
 permission (this sandbox's token does not, so it cannot push that path).
