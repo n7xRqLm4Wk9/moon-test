@@ -1,4 +1,5 @@
 """Moon launcher (launch.py): release resolution, caching, safe install."""
+import hashlib
 import importlib.util
 import io
 import json
@@ -43,7 +44,7 @@ class CacheFile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "config", "update_check.json")
             launch.write_cache(p, "v2.2.0")
-            tag, ts = launch.read_cache(p)
+            tag, ts, _etag = launch.read_cache(p)
             self.assertEqual(tag, "v2.2.0")
             self.assertAlmostEqual(ts, time.time(), delta=5)
 
@@ -52,7 +53,7 @@ class CacheFile(unittest.TestCase):
             p = os.path.join(d, "update_check.json")
             with open(p, "w") as f:
                 json.dump({"latest": "v2.1.0", "checked_at": time.time()}, f)
-            tag, _ = launch.read_cache(p)
+            tag, _, _etag = launch.read_cache(p)
             self.assertEqual(tag, "v2.1.0")
 
     def test_garbage_is_none(self):
@@ -88,7 +89,7 @@ class ResolveTag(unittest.TestCase):
         # launch-time check — a just-published release is picked up now.
         self.make_cached("v2.2.0")
         launch.write_cache(launch.cache_path(self.home), "v2.2.0")
-        with mock.patch.object(launch, "fetch_latest_tag", return_value="v9.9.9"):
+        with mock.patch.object(launch, "fetch_latest_release", return_value=("v9.9.9", "etag-x")):
             tag, source = launch.resolve_tag(self.home, self.root)
         self.assertEqual((tag, source), ("v9.9.9", "network"))
 
@@ -98,7 +99,7 @@ class ResolveTag(unittest.TestCase):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w") as f:
             json.dump({"latest": "v2.1.0", "checked_at": time.time() - 90000}, f)
-        with mock.patch.object(launch, "fetch_latest_tag", return_value="v9.9.9"):
+        with mock.patch.object(launch, "fetch_latest_release", return_value=("v9.9.9", "etag-x")):
             tag, source = launch.resolve_tag(self.home, self.root)
         self.assertEqual((tag, source), ("v9.9.9", "network"))
         self.assertEqual(launch.read_cache(p)[0], "v9.9.9")
@@ -106,19 +107,19 @@ class ResolveTag(unittest.TestCase):
     def test_network_down_falls_back_to_newest_cached(self):
         self.make_cached("v2.1.0")
         self.make_cached("v2.2.0")
-        with mock.patch.object(launch, "fetch_latest_tag", side_effect=OSError("offline")):
+        with mock.patch.object(launch, "fetch_latest_release", side_effect=OSError("offline")):
             tag, source = launch.resolve_tag(self.home, self.root)
         self.assertEqual((tag, source), ("v2.2.0", "offline-fallback"))
 
     def test_network_down_and_no_cache_fails_cleanly(self):
-        with mock.patch.object(launch, "fetch_latest_tag", side_effect=OSError("offline")):
+        with mock.patch.object(launch, "fetch_latest_release", side_effect=OSError("offline")):
             tag, reason = launch.resolve_tag(self.home, self.root)
         self.assertIsNone(tag)
         self.assertIn("offline", reason)
 
     def test_moon_tag_pin_bypasses_everything(self):
         with mock.patch.dict(os.environ, {"MOON_TAG": "v1.0.0"}), \
-             mock.patch.object(launch, "fetch_latest_tag",
+             mock.patch.object(launch, "fetch_latest_release",
                                side_effect=AssertionError("network called")):
             tag, source = launch.resolve_tag(self.home, self.root)
         self.assertEqual((tag, source), ("v1.0.0", "pin"))
@@ -132,7 +133,7 @@ class ResolveTag(unittest.TestCase):
     def test_no_update_check_uses_cache_only(self):
         self.make_cached("v2.1.0")
         with mock.patch.dict(os.environ, {"MOON_NO_UPDATE_CHECK": "1"}), \
-             mock.patch.object(launch, "fetch_latest_tag",
+             mock.patch.object(launch, "fetch_latest_release",
                                side_effect=AssertionError("network called")):
             tag, source = launch.resolve_tag(self.home, self.root)
         self.assertEqual((tag, source), ("v2.1.0", "cache"))
@@ -218,10 +219,12 @@ class EndToEnd(unittest.TestCase):
             captured["env"] = env
             return None
 
+        sums = (hashlib.sha256(zip_bytes).hexdigest() + "  moon.zip\n") if zip_bytes is not None else None
         env_patch = mock.patch.dict(os.environ, {
             "MOON_HOME": self.home, "MOON_RUNTIME": self.root}, clear=False)
         with env_patch, \
-             mock.patch.object(launch, "fetch_latest_tag", return_value=tag), \
+             mock.patch.object(launch, "fetch_latest_release", return_value=(tag, "etag-x")), \
+             mock.patch.object(launch, "fetch_sha256sums", return_value=sums), \
              mock.patch.object(launch, "download_zip",
                                lambda t, dest, timeout=30.0: open(dest, "wb").write(zip_bytes)), \
              mock.patch.object(launch.os, "execvpe", fake_execvpe):
@@ -250,7 +253,9 @@ class EndToEnd(unittest.TestCase):
             raise AssertionError("exec must not happen")
         with mock.patch.dict(os.environ, {"MOON_HOME": self.home,
                                           "MOON_RUNTIME": self.root}, clear=False), \
-             mock.patch.object(launch, "fetch_latest_tag", return_value="v9.9.9"), \
+             mock.patch.object(launch, "fetch_latest_release", return_value=("v9.9.9", "etag-x")), \
+             mock.patch.object(launch, "fetch_sha256sums",
+                               return_value=hashlib.sha256(b"garbage").hexdigest() + "  moon.zip\n"), \
              mock.patch.object(launch, "download_zip",
                                lambda t, dest, timeout=30.0: open(dest, "wb").write(b"garbage")), \
              mock.patch.object(launch.os, "execvpe", fake_execvpe):

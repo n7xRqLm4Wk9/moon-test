@@ -102,7 +102,7 @@ class SharedUpdateCache(unittest.TestCase):
             p = os.path.join(d, "update_check.json")
             with mock.patch.object(updater, "CACHE_PATH", p):
                 updater._write_cache("v9.9.9")
-            tag, ts = launch.read_cache(p)
+            tag, ts, _etag = launch.read_cache(p)
             self.assertEqual(tag, "v9.9.9")
             self.assertGreater(ts, 0)
 

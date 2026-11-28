@@ -4,13 +4,23 @@ Design rules:
 - Never blocks the REPL for long: 3s network timeout, silent on any failure.
 - At most one GitHub call per 24h (cached in config/update_check.json).
 - Never downloads anything without an explicit yes from the person.
+- THE DOWNLOADED ZIP IS VERIFIED BEFORE OVERLAYING: releases that carry a
+  SHA256SUMS asset (published by the release-sums CI) must match —
+  mismatch or absence is a refusal, the install stays untouched.
+- Only https to GitHub hosts; redirects to any other host are refused.
 - Overlays the new tree onto the current install while preserving local
   state: config/api_key.env, config/session.db, config/update_check.json,
   logs/ — your token, setup flag and history survive an update.
 - Set MOON_NO_UPDATE_CHECK=1 to disable entirely.
+
+The zip-slip / integrity helpers are deliberately duplicated from
+launch.py — the launcher must stay stdlib-only and self-contained, and
+this file must work identically inside an already-installed tree.
+Keep the two in sync.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -18,6 +28,8 @@ import shutil
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from io import BytesIO
@@ -37,8 +49,100 @@ except Exception:  # updater must never take Moon down
 
 REPO = "n7xRqLm4Wk9/moon-test"
 RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"
+RELEASE_TAG_API = f"https://api.github.com/repos/{REPO}/releases/tags/{{tag}}"
 ZIP_URL = f"https://codeload.github.com/{REPO}/zip/refs/tags/{{tag}}"
 UA = "moon-updater"
+
+# ── HTTPS, GitHub hosts only (mirror of launch.py) ─────────────────────────────
+def _allowed_host(host: str) -> bool:
+    host = (host or "").lower()
+    return (host in ("api.github.com", "codeload.github.com", "github.com")
+            or host.endswith(".githubusercontent.com"))
+
+
+class _GitHubOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urllib.parse.urlparse(newurl)
+        if u.scheme != "https":
+            raise urllib.error.URLError(f"refusing non-https redirect to {newurl!r}")
+        if not _allowed_host(u.hostname):
+            raise urllib.error.URLError(
+                f"refusing redirect to {u.hostname!r} — GitHub hosts only")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_GitHubOnlyRedirectHandler())
+
+
+def _open(req: urllib.request.Request, timeout: float):
+    u = urllib.parse.urlparse(req.full_url)
+    if u.scheme != "https" or not _allowed_host(u.hostname):
+        raise urllib.error.URLError(f"refusing non-GitHub/non-https URL: {req.full_url!r}")
+    return _opener.open(req, timeout=timeout)
+
+
+# ── integrity verification (mirror of launch.py) ───────────────────────────────
+def _is_symlink(info: zipfile.ZipInfo) -> bool:
+    return ((info.external_attr >> 16) & 0o170000) == 0o120000
+
+
+def _safe_extract(zf: zipfile.ZipFile, dest: str) -> None:
+    dest_real = os.path.realpath(dest)
+    for info in zf.infolist():
+        name = info.filename
+        if _is_symlink(info):
+            raise ValueError(f"symlink in archive: {name!r}")
+        norm = name.replace("\\", "/")
+        if norm.startswith("/") or (len(norm) > 1 and norm[1] == ":"):
+            raise ValueError(f"absolute path in archive: {name!r}")
+        parts = [p for p in norm.split("/") if p not in ("", ".")]
+        if ".." in parts:
+            raise ValueError(f"path traversal in archive: {name!r}")
+        target = os.path.realpath(os.path.join(dest_real, *parts))
+        if target != dest_real and not target.startswith(dest_real + os.sep):
+            raise ValueError(f"archive member escapes destination: {name!r}")
+    zf.extractall(dest)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def expected_hash_from(sums_text):
+    m = re.search(r"[0-9a-fA-F]{64}", sums_text or "")
+    return m.group(0).lower() if m else None
+
+
+def verify_zip_bytes(data: bytes, sums_text) -> None:
+    expected = expected_hash_from(sums_text)
+    if not expected:
+        raise ValueError("SHA256SUMS is missing or malformed — refusing to install (fail-closed)")
+    actual = sha256_bytes(data)
+    if actual != expected:
+        raise ValueError(
+            f"SHA256 mismatch — expected {expected[:16]}…, got {actual[:16]}… — refusing to install")
+
+
+def fetch_sha256sums(tag: str, timeout: float = 3.0):
+    req = urllib.request.Request(
+        RELEASE_TAG_API.format(tag=tag),
+        headers={"User-Agent": UA, "Accept": "application/vnd.github+json"},
+    )
+    with _open(req, timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8", "replace"))
+    asset = None
+    for a in data.get("assets", []) or []:
+        if a.get("name") == "SHA256SUMS":
+            asset = a
+            break
+    if not asset:
+        return None
+    areq = urllib.request.Request(
+        asset.get("url", ""),
+        headers={"User-Agent": UA, "Accept": "application/octet-stream"},
+    )
+    with _open(areq, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
 
 CACHE_PATH = os.path.join(MOON_HOME, "config", "update_check.json")
 CHECK_INTERVAL = 24 * 3600
@@ -105,7 +209,7 @@ def _write_cache(latest: str) -> None:
 # ── network ────────────────────────────────────────────────────────────────────
 def latest_release_tag(timeout: float = 3.0) -> str | None:
     req = urllib.request.Request(RELEASE_API, headers={"User-Agent": UA, "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open(req, timeout=timeout) as resp:
         payload = json.loads(resp.read().decode("utf-8", "replace"))
     tag = payload.get("tag_name") if isinstance(payload, dict) else None
     return tag if parse_version(tag) else None
@@ -137,7 +241,7 @@ def check(force: bool = False) -> dict:
 # ── update ─────────────────────────────────────────────────────────────────────
 def _download_release_zip(tag: str, timeout: float = 30.0) -> bytes:
     req = urllib.request.Request(ZIP_URL.format(tag=tag), headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open(req, timeout=timeout) as resp:
         return resp.read()
 
 
@@ -168,9 +272,22 @@ def perform_update(tag: str, download_bytes=None) -> tuple[bool, str]:
                        "latest release automatically; see $MOON_RUNTIME/.cache state via `moon doctor`")
     try:
         data = download_bytes() if download_bytes else _download_release_zip(tag)
+        # Download the tag's sums FIRST — a zip that can't be verified is
+        # not installed at all (fail-closed). Detail yields to integrity.
+        sums = None
+        sums_error = None
+        try:
+            sums = fetch_sha256sums(tag)
+        except Exception as e:
+            sums_error = e
+        if sums_error is not None or sums is None:
+            detail = f" ({sums_error})" if sums_error else ""
+            return False, (f"refusing to install {tag}: release has no SHA256SUMS asset{detail} — "
+                           "fail-closed; your install is unchanged")
+        verify_zip_bytes(data, sums)
         with tempfile.TemporaryDirectory(prefix="moon-update-") as tmp:
             with zipfile.ZipFile(BytesIO(data)) as zf:
-                zf.extractall(tmp)
+                _safe_extract(zf, tmp)
             entries = [e for e in os.scandir(tmp) if e.is_dir()]
             if len(entries) == 1:
                 tree = entries[0].path

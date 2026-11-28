@@ -160,7 +160,10 @@ class PerformUpdateTests(unittest.TestCase):
         })
 
     def test_overlay_preserves_local_state(self):
-        ok, msg = updater.perform_update("v2.1.0", download_bytes=self._zip)
+        import hashlib
+        sums = hashlib.sha256(self._zip()).hexdigest() + "  moon.zip\n"
+        with mock.patch.object(updater, "fetch_sha256sums", return_value=sums):
+            ok, msg = updater.perform_update("v2.1.0", download_bytes=self._zip)
         self.assertTrue(ok, msg)
         with open(os.path.join(self.root, "main.py")) as f:
             self.assertEqual(f.read(), "# new moon\n")
@@ -172,8 +175,11 @@ class PerformUpdateTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.root, "core", "updater.py")))
 
     def test_bad_archive_leaves_install_untouched(self):
+        import hashlib
         bad = make_release_zip({"random/notes.txt": "hi"})
-        ok, msg = updater.perform_update("v9.9.9", download_bytes=lambda: bad)
+        sums = hashlib.sha256(bad).hexdigest() + "  moon.zip\n"
+        with mock.patch.object(updater, "fetch_sha256sums", return_value=sums):
+            ok, msg = updater.perform_update("v9.9.9", download_bytes=lambda: bad)
         self.assertFalse(ok)
         with open(os.path.join(self.root, "main.py")) as f:
             self.assertEqual(f.read(), "# old moon\n")
