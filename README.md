@@ -281,8 +281,8 @@ OpenRouter's free-tier lineup changes week to week as providers rotate
 capacity. If your active model has gone stale, Moon automatically
 retries on a different free model and switches to it for the rest of
 the session — you'll see a one-line note when that happens instead of
-a raw error. If the post-edit fix loop (`moon doctor` shows the setting,
-`!agentic true/false` toggles it) can't fix a file after 3 tries, Moon
+a raw error. If the post-edit fix loop (toggle with `!agentic true/false`)
+can't fix a file after 3 tries, Moon
 makes exactly one escalated attempt on a stronger free coding model
 before giving up — paid models are never auto-selected.
 
