@@ -66,7 +66,26 @@ def attached_block(content: str, label: str = "USER-ATTACHED FILES") -> str:
     the workspace never become attachments at all.
     """
     return (f"{ATTACHED_RULE}\n"
-            f"<<<BEGIN {label}>>>\n{content}\n<<<END {label}>>>")
+            f"<<<BEGIN {label}>>>\n{_neutralize_markers(content)}\n<<<END {label}>>>")
+
+
+# A block-marker lookalike: three or more "<" (optionally whitespace-separated)
+# directly followed by BEGIN or END, case-insensitive. UNTRUSTED_RULE itself
+# contains the real markers, so neutralization applies to the CONTENT ONLY —
+# never to the rule text or the wrapper the block() helpers add.
+_LOOKALIKE_RE = re.compile(r"<(?:\s*<){2,}\s*(begin|end)\b", re.IGNORECASE)
+
+def _neutralize_markers(content: str) -> str:
+    """Neutralize BEGIN/END lookalikes inside wrapped content.
+
+    Replaces the run of "<" with three U+2039 (single guillemets), leaving
+    the word itself intact so the text stays readable as data — but it can
+    no longer close or reopen a marker block. Normal text (">>> print(1)",
+    "cat <<<'x'", "<<<beginner's guide") is untouched.
+    """
+    if not content:
+        return content
+    return _LOOKALIKE_RE.sub(lambda m: "\u2039\u2039\u2039" + m.group(1), content)
 
 
 def untrusted_block(content: str, label: str = "UNTRUSTED DATA") -> str:
@@ -74,9 +93,11 @@ def untrusted_block(content: str, label: str = "UNTRUSTED DATA") -> str:
 
     The regex stripping below is best-effort; the delimiter and rule are the
     real defence, because a model still sees anything the regex misses.
+    Lookalike markers inside `content` can neither close nor reopen the
+    block — they are neutralized; only this wrapper provides real markers.
     """
     return (f"{UNTRUSTED_RULE}\n"
-            f"<<<BEGIN {label}>>>\n{content}\n<<<END {label}>>>")
+            f"<<<BEGIN {label}>>>\n{_neutralize_markers(content)}\n<<<END {label}>>>")
 
 
 def sanitize_file_content(content: str) -> str:
