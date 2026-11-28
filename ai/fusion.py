@@ -31,6 +31,7 @@ import re
 from ai.openrouter_client import call_openrouter
 from ai.router import MODELS, find_free_models, call_resilient, get_active_model
 from core.sanitize import sanitize_file_content, untrusted_block, cap_output
+from ai.roles import ROLES, role_addendum
 
 # Ordered fallback chain of free, agentic-coding-capable models for the
 # PLANNER role specifically — planning benefits from a model that's
@@ -46,6 +47,14 @@ DEFAULT_PLANNER_CHAIN = [
 DEFAULT_EXECUTOR_KEY = "2"   # Poolside Laguna XS.2 — agentic, smaller/faster
 
 MAX_SUBTASKS = 6   # hard cap — protects against a planner runaway list
+
+# Same class of tags Moon's action grammar uses — stripped from REVIEW
+# outputs so a review pass can never smuggle in a file operation.
+_ACTION_TAG_RE = re.compile(
+    r"<write_file\b[^>]*>.*?(?:</write_file>|$)"
+    r"|<run_cmd>.*?(?:</run_cmd>|$)"
+    r"|<delete_file\b[^>]*/>"
+    r"|```diff\n.*?```", re.DOTALL | re.IGNORECASE)
 
 
 def _is_free_model(model_id: str) -> bool:
@@ -78,8 +87,21 @@ class Fusion:
         self.auto_mode     = False
         self.planner_key   = DEFAULT_PLANNER_CHAIN[0]
         self.executor_key  = DEFAULT_EXECUTOR_KEY
+        # Explicit per-role model overrides (session settings). When set,
+        # the free-model guard is bypassed on purpose — the user assigned
+        # the role a model themselves.
+        self.plan_override:   str | None = None
+        self.build_override:  str | None = None
+        self.review_override: str | None = None
         self.last_plan_raw = ""    # kept for !fusion status / debugging
         self.current_plan: list[dict] = []  # current plan for !fusion status
+
+    def set_role_overrides(self, plan: str | None = None,
+                           build: str | None = None,
+                           review: str | None = None) -> None:
+        self.plan_override   = plan or None
+        self.build_override  = build or None
+        self.review_override = review or None
 
     # ── Configuration ────────────────────────────────────────────────────────────
     def set_planner(self, key: str) -> tuple[bool, str]:
@@ -183,12 +205,16 @@ class Fusion:
 
         scope_note = f"All work must stay inside '{scope}/'.\n" if scope else ""
         system = (
-            "You are a planning agent. Break the user's request into 2-6 "
+            "You are Moon's PLAN agent, the planning brain of a multi-agent "
+        "system. Break the user's request into 2-6 "
             "concrete, independent subtasks that other coding agents will "
             "execute one at a time. " + scope_note +
             "Output ONLY subtask blocks in this exact format, nothing else:\n\n"
             '<subtask file="path/to/file.ext">one-sentence goal for this file</subtask>\n'
             '<subtask cmd="shell command to run">one-sentence goal for this command</subtask>\n\n'
+            "Optional role tag: add role=\"review\" to a subtask that should be an "
+            "independent read-only review of the work (e.g. review the files the plan "
+            "produces). Omit it for normal implementation subtasks.\n\n"
             "Rules:\n"
             "- One <subtask> block per file that needs creating or changing.\n"
             "- Use <subtask cmd=\"...\"> for shell operations (pip install, npm init, etc).\n"
@@ -208,9 +234,13 @@ class Fusion:
         ]
 
         last_err = None
+        if self.plan_override:
+            chain = [None]
         for key in chain:
-            model_id = _model_id_for_key(key)
-            if not model_id or not _is_free_model(model_id):
+            model_id = self.plan_override if key is None else _model_id_for_key(key)
+            if not model_id:
+                continue
+            if not self.plan_override and not _is_free_model(model_id):
                 continue
             try:
                 raw = call_openrouter(msgs, model_id, max_tokens=1500, temperature=0.1, retries=1)
@@ -231,13 +261,18 @@ class Fusion:
     def _parse_subtasks(raw: str) -> list[dict]:
         """Parse file and cmd subtask blocks in document order."""
         subtasks = []
-        pat = r'<subtask\s+(?:file=["\x27]([^"\x27]+)["\x27]|cmd=["\x27]([^"\x27]+)["\x27])>\s*(.*?)\s*</subtask>'
+        pat = (r'<subtask\s+'
+               r'(?:file=["\x27]([^"\x27]+)["\x27]|cmd=["\x27]([^"\x27]+)["\x27])'
+               r'(?:\s+role=["\x27](review|build)["\x27])?'
+               r'\s*>\s*(.*?)\s*</subtask>')
         import re as _re
         for m in _re.finditer(pat, raw, _re.DOTALL):
-            fa, ca, goal = m.group(1), m.group(2), (m.group(3) or "").strip()
+            fa, ca = m.group(1), m.group(2)
+            role = (m.group(3) or "build").lower()
+            goal = (m.group(4) or "").strip()
             if not goal: continue
-            if fa: subtasks.append({"file": fa.strip(), "goal": goal})
-            elif ca: subtasks.append({"cmd": ca.strip(), "goal": goal})
+            if fa: subtasks.append({"file": fa.strip(), "goal": goal, "role": role})
+            elif ca: subtasks.append({"cmd": ca.strip(), "goal": goal, "role": role})
             if len(subtasks) >= MAX_SUBTASKS: break
         return subtasks
     # ── Execution ────────────────────────────────────────────────────────────────
@@ -251,8 +286,10 @@ class Fusion:
         File subtasks get a write_file-focused prompt.
         Command subtasks get a run_cmd-focused prompt.
         """
-        model_id = _model_id_for_key(self.executor_key)
-        if not model_id or not _is_free_model(model_id):
+        model_id = self.build_override or _model_id_for_key(self.executor_key)
+        if not model_id:
+            raise FusionError(f"executor model '{self.executor_key}' is not a valid free model")
+        if not self.build_override and not _is_free_model(model_id):
             raise FusionError(f"executor model '{self.executor_key}' is not a valid free model")
 
         scope_note = f"You may only touch files inside '{scope}/'.\n" if scope else ""
@@ -261,15 +298,27 @@ class Fusion:
             if on_subtask_start:
                 on_subtask_start(i, len(subtasks), task)
 
-            system = (
-                "You are an execution agent completing ONE focused subtask as "
-                "part of a larger plan. " + scope_note +
-                "Output ONLY using these tags, no prose:\n"
-                '<write_file path="...">full file contents</write_file>\n'
-                "<run_cmd>shell command</run_cmd>\n"
-                '<delete_file path="..."/>\n'
-                "Write the COMPLETE file — never truncate, never use placeholders."
-            )
+            if task.get("role") == "review":
+                system = (
+                    "You are Moon's REVIEW agent performing ONE independent, "
+                    "READ-ONLY review pass as part of a larger plan. " + scope_note +
+                    "Report findings as plain text ranked by severity "
+                    "(critical/high/medium/low) with file:line references and "
+                    "concrete fixes. Rank-first, no filler.\n"
+                    "You are read-only: do NOT create, modify or delete files "
+                    "and do NOT run mutating commands. Output findings ONLY — "
+                    "no action tags of any kind."
+                )
+            else:
+                system = (
+                    "You are Moon's BUILD agent — an execution agent completing "
+                    "ONE focused subtask as part of a larger plan. " + scope_note +
+                    "Output ONLY using these tags, no prose:\n"
+                    '<write_file path="...">full file contents</write_file>\n'
+                    "<run_cmd>shell command</run_cmd>\n"
+                    '<delete_file path="..."/>\n'
+                    "Write the COMPLETE file — never truncate, never use placeholders."
+                )
 
             if "file" in task:
                 user = f"Subtask: {task['goal']}\nTarget file: {task['file']}"
@@ -291,6 +340,8 @@ class Fusion:
                 raw, note = call_resilient(msgs, model_id, max_tokens=8000, temperature=0.2, retries=2)
                 if note:
                     model_id = get_active_model()  # use the working one for the rest of this run
+                if task.get("role") == "review":
+                    raw = _ACTION_TAG_RE.sub("", raw)  # findings only, never actions
                 outputs.append(raw)
             except Exception as e:
                 # One subtask failing shouldn't discard the others
@@ -305,17 +356,69 @@ class Fusion:
                 f"all {failed} subtask(s) failed — falling back to single model")
         return "\n\n".join(outputs)
 
+    # ── Verification (the orchestrator double-checks its own work) ─────────────
+    def _verify(self, user_input: str, subtasks: list[dict], combined: str):
+        """Independent REVIEW-role verdict on the finished work.
+
+        Returns (ok, why). ok=False means the work failed review and the
+        caller (FusionError path) falls back to a single model rather than
+        report unverified success. Infrastructure problems never block:
+        any error/unparsable verdict passes with a note."""
+        model = (self.review_override or self.plan_override
+                 or _model_id_for_key(self.planner_key))
+        if not model:
+            return True, "verify skipped (no model)"
+        plan_lines = []
+        for i, t in enumerate(subtasks, 1):
+            what = t.get("file") or t.get("cmd") or "?"
+            plan_lines.append(f"{i}. {what} — {t.get('goal', '')[:80]}")
+        system = (
+            role_addendum("review")
+            + "\nThis is a VERIFICATION pass on work Fusion just produced. "
+            "Answer on the FIRST line with exactly one of:\n"
+            "PASS\n"
+            "FAIL: <one-line reason>\n"
+            "No other output on that line. You may add up to 5 short bullets "
+            "after it, but the first line decides."
+        )
+        user = (
+            f"The user asked:\n{user_input}\n\n"
+            f"The plan was:\n" + "\n".join(plan_lines)
+            + "\n\nWhat the executors returned:\n"
+            + cap_output(combined, 4000)
+        )
+        msgs = [{"role": "system", "content": system},
+                {"role": "user", "content": user}]
+        try:
+            raw = call_openrouter(msgs, model, max_tokens=300, temperature=0.1, retries=1)
+        except Exception as e:
+            return True, f"verify skipped ({e})"
+        first = (raw or "").strip().splitlines()[0].strip() if (raw or "").strip() else "PASS"
+        m = re.match(r"(?i)^(PASS|FAIL)\b[:\-–—]?\s*(.*)$", first)
+        if not m:
+            return True, "verify inconclusive (passed)"
+        if m.group(1).upper() == "PASS":
+            return True, ""
+        return False, (m.group(2) or "review did not pass").strip()
+
     # ── Top-level entry point ────────────────────────────────────────────────────
     def run(self, user_input: str, context: str, scope: str = "",
-           on_plan=None, on_subtask_start=None) -> str:
+           on_plan=None, on_subtask_start=None, on_review=None) -> str:
         """
         Full planner -> executor pipeline. Returns combined tag-grammar
         output ready for Assistant._process(), or raises FusionError if
-        no usable plan could be produced at all.
+        no usable plan could be produced at all — including when the
+        final REVIEW verification fails.
         """
         subtasks = self.plan(user_input, context, scope)
         if not subtasks:
             raise FusionError("planner produced no usable subtasks")
         if on_plan:
             on_plan(subtasks)
-        return self.execute(subtasks, context, scope, on_subtask_start)
+        combined = self.execute(subtasks, context, scope, on_subtask_start)
+        ok, why = self._verify(user_input, subtasks, combined)
+        if on_review:
+            on_review(ok, why)
+        if not ok:
+            raise FusionError(f"fusion review failed: {why}")
+        return combined

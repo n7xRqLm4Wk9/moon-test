@@ -222,10 +222,8 @@ def maybe_prompt(force: bool = False) -> str:
 def force_update() -> int:
     """`moon update` — bypass the cache, then prompt."""
     if _launcher_mode():
-        home = os.environ.get("MOON_HOME", "~/.moon")
-        print(f"{_DIM}  ✓ the mooncode launcher fetches the latest release automatically "
-              f"(its check is ≤24h old){_RST}")
-        print(f"{_DIM}  force a re-fetch now: rm \"{home}/config/update_check.json\"{_RST}")
+        print(f"{_DIM}  ✓ the mooncode launcher checks GitHub at every launch — "
+              f"it already runs the latest release{_RST}")
         return 0
     res = check(force=True)
     if not res.get("latest"):

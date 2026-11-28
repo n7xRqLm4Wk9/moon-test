@@ -407,7 +407,8 @@ def _read_sse(resp, on_chunk, meta: dict | None = None) -> str:
 def call_openrouter(messages: list, model: str,
                     max_tokens: int = 8192, temperature: float = 0.2,
                     retries: int = 3, tools: list | None = None,
-                    on_chunk=None, native: bool = False):
+                    on_chunk=None, native: bool = False,
+                    reasoning: str | None = None):
     provider = detect_provider(model)
     url = ENDPOINTS.get(provider, ENDPOINTS["openrouter"])
     key = KEYS.get(provider, KEYS["openrouter"])()
@@ -444,6 +445,11 @@ def call_openrouter(messages: list, model: str,
     # Always max reasoning for models that support it
     if model in REASONING_MODELS and provider == "openrouter":
         body["reasoning"] = {"effort": "high"}
+    # Explicit per-role reasoning setting (low|medium|high) — user choice
+    # wins over the automatic default. OpenRouter-only param; elsewhere
+    # it is ignored (not every provider accepts it).
+    if reasoning and provider == "openrouter":
+        body["reasoning"] = {"effort": reasoning}
     # Server tools (e.g. openrouter:web_search) — OpenRouter-only; other
     # providers' direct APIs use a different tool-calling schema, and
     # Moon doesn't currently need tools on those paths.

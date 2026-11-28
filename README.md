@@ -9,7 +9,8 @@ code, and fixes its own mistakes in a loop, all from a single REPL.
 attachments ride the turn as project material — never as a system prompt.
 Plus the hardening train: fusion guardrails, `.moon/memory.md`, cost
 soft-guard, destructive-op preview, interactive command auto-kill,
-post-write verification, generated `!help`.
+post-write verification, generated `!help`. The npm launcher checks
+GitHub at every launch — no 24h gate.
 **v2.2.2** — Launcher-proof: `moon update`/`!sync` refuse cleanly in
 `mooncode` installs; `moon --version`; doctor shows install flavor + paths;
 change log is chmod 600; raw logs follow `MOON_HOME`; fetch-debris swept.
@@ -202,10 +203,40 @@ Prefix any project path with `@` and Moon reads it as part of the turn:
 | `!searchmode true/false` | Toggle automatic URL/GitHub-file fetching (free) |
 | `!websearch true/false` | Toggle model-driven live web search (**costs credits**) |
 | `!fusion <on\|off\|auto\|planner <k>\|executor <k>\|status>` | Multi-model planner/executor mode |
+| `!mode [chat\|plan\|build\|review\|auto]` | Pick Moon's role — `auto` (default) routes casual talk to chat and work to build; `plan` never implements, `review` is read-only QA, `chat` is pure conversation; persists until changed |
 | `!security [low\|medium\|high]` | View or change the security mode |
 | `!clear` | Clear conversation history |
 
 `/`-prefixed aliases (`/model`, `/tree`, `/status`, etc.) work the same way.
+
+### Agent modes (!mode)
+
+Moon can work in four specialized roles, layered on the existing Fusion
+orchestrator — same pipeline, specialized agents inside it:
+
+- **CHAT** — natural conversation. No files, no commands, no plans;
+  Moon talks like a person and can explain anything.
+- **PLAN** — research and structured implementation plans (objective,
+  steps, dependencies, risks, verification). Never silently implements.
+- **BUILD** — writes code, runs commands, installs deps, debugs, tests,
+  and verifies before claiming done.
+- **REVIEW** — independent read-only QA: bugs, regressions, security,
+  maintainability, and whether the build matches the request — ranked,
+  actionable findings. Never modifies files on its own.
+- **AUTO** (default) — Moon routes: casual messages to CHAT, work to
+  BUILD; with `!fusion on`, BUILD work runs the multi-agent pipeline.
+
+`!mode` shows the card and current role; `!mode plan` etc. switches and
+persists; `!mode auto` restores automatic routing. Per role you can pin
+a model (`!mode model plan <key|full-id>`), a temperature (`!mode
+temperature review 0.1`), and a reasoning effort (`!mode reasoning build
+medium`) — each takes `off` to clear that pin. Explicit pins are honored
+everywhere, including inside fusion — auto-picked fusion models stay free.
+
+Fusion runs only for BUILD turns; CHAT/PLAN/REVIEW turns are single-model
+and cannot trigger coding workflows. After a fusion run, an independent
+REVIEW verdict gates the result — on FAIL Moon falls back to the single
+model instead of reporting unverified success.
 
 ### Working folder (the only "scope" concept)
 

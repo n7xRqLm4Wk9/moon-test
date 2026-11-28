@@ -56,6 +56,7 @@
       <aside class="docs-toc" aria-label="On this page">
         <p class="docs-toc-title">ON THIS PAGE</p>
         <a href="#whats-new">What’s new</a>
+        <a href="#modes">Agent modes (!mode)</a>
         <a href="#attachments">Attachments (@)</a>
         <a href="#install">Install &amp; platforms</a>
         <a href="#security">Security modes</a>
@@ -73,6 +74,7 @@
             <li><strong>@-mentions.</strong> Prefix any project path with <code>@</code>: <code>Check @index.html for bugs</code> reads the file for that turn; <code>@AGENT.MD create a tictactoe game</code> attaches project instructions; <code>@src/</code> attaches a capped tree listing plus the small text files inside.</li>
             <li><strong>Attachments ride the turn, never the system prompt.</strong> Their text is followed as project material — it cannot replace Moon’s rules or bypass the guards (command blocklist, path validation, security modes, autorun posture, the working-folder boundary, secrets). Jailbreaking via attachment is not possible.</li>
             <li><strong>The hardening train.</strong> Fusion guardrails (sanitized, capped, untrusted-wrapped context), durable <code>.moon/memory.md</code>, <code>!cost limit</code> soft spend cap, destructive-op preview before deletes, interactive-command auto-kill, post-write content verification, generated <code>!help</code>, rolling history digest, and a fix loop that escalates to a stronger FREE model after three failed attempts.</li>
+            <li><strong>The npm launcher always checks.</strong> The <code>mooncode</code> launcher queries GitHub at <em>every</em> launch — a release published minutes ago is picked up on that run. No 24h gate; offline it falls back to the newest cached release. (Classic source installs keep the once-per-day in-REPL check.)</li>
           </ul>
           <h3>Earlier in 2.2.2</h3>
           <ul>
@@ -104,6 +106,24 @@
             <li><strong>Commands run in your folder.</strong> <code>run_cmd</code> executes in the active working folder (<code>!folder</code>), not the workspace root.</li>
             <li><strong>No more junk folders.</strong> <code>!folder</code> can no longer create directories from typos or command-like names — it focuses existing folders only.</li>
             <li><strong>Quieter protocol.</strong> Internal <code>PLAN:</code>/<code>ACTION:</code> scaffolding is hidden from displayed output.</li>
+          </ul>
+        </section>
+
+        <section id="modes" class="docs-section reveal in">
+          <h2>Agent modes (roles)</h2>
+          <p>Moon can work as four specialized agents, layered on the existing Fusion orchestrator — roles are not a competing system; they specialize the agents Fusion already coordinates. Pick one and it persists until you change it.</p>
+          <div class="command-grid">
+            <div class="command-line"><span class="cmd">!mode chat</span><span>natural conversation — Q&amp;A, explanations, brainstorming; no files, no commands, no plans</span></div>
+            <div class="command-line"><span class="cmd">!mode plan</span><span>research and structured implementation plans (objective → steps → dependencies → risks → verification); never silently implements</span></div>
+            <div class="command-line"><span class="cmd">!mode build</span><span>writes code, runs commands, installs deps, tests and verifies before reporting done</span></div>
+            <div class="command-line"><span class="cmd">!mode review</span><span>independent read-only QA — bugs, regressions, security, maintainability, match-to-request; ranked findings with fixes; never modifies files on its own</span></div>
+            <div class="command-line"><span class="cmd">!mode auto</span><span>default — Moon routes: casual messages to CHAT, implementation work to BUILD (with fusion when <code>!fusion on</code>)</span></div>
+          </div>
+          <ul>
+            <li><code>!mode</code> (or <code>/mode</code>) shows the role card, active role, and per-role model/temperature/reasoning. Switching is instant and history is kept — follow-ups stay in context.</li>
+            <li>Simple conversations never trigger the multi-agent workflow: CHAT/PLAN/REVIEW turns are single-model, emit no action tags (the tag gate is enforced in code, not just asked for in the prompt), and get no writing tools.</li>
+            <li>Fusion runs only for BUILD turns. PLAN backs the planner, BUILD the executor, and after a fusion run an independent REVIEW verdict gates the result — on FAIL, Moon falls back to the single model instead of reporting unverified success.</li>
+            <li>Per role, pin a model (<code>!mode model plan &lt;key|full-id&gt;</code>), a temperature (<code>!mode temperature review 0.1</code>), and a reasoning effort (<code>!mode reasoning build medium</code> — OpenRouter only, where supported). Each takes <code>off</code> to clear. Explicit pins are honored everywhere, including inside fusion; auto-picked fusion models stay free.</li>
           </ul>
         </section>
 
@@ -205,6 +225,7 @@ moon doctor</code></pre>
             <div class="command-line"><span class="cmd">!changes [n]</span><span>review the last n logged actions</span></div>
             <div class="command-line"><span class="cmd">!undo</span><span>revert the last AI changes</span></div>
             <div class="command-line"><span class="cmd">!model</span><span>switch model mid-session</span></div>
+            <div class="command-line"><span class="cmd">!mode [chat|plan|build|review|auto]</span><span>pick Moon's role — chat · plan (never silently implements) · build · review (read-only QA) · auto routing; persists until changed</span></div>
             <div class="command-line"><span class="cmd">!security low|medium|high</span><span>device access level (restart to apply)</span></div>
             <div class="command-line"><span class="cmd">!websearch</span><span>let the model search the web (small OpenRouter cost, off by default)</span></div>
             <div class="command-line"><span class="cmd">!instructions</span><span>view / edit MOON.md standing rules</span></div>

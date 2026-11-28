@@ -13,6 +13,9 @@ from ai.router import (get_active_model, get_active_label, set_model, set_defaul
                        get_model_tags, get_active_tags, find_free_models, call_resilient, WEB_SEARCH_TOOL)
 from ai.browser import ModelBrowser
 from ai.fusion import Fusion, FusionError
+from ai.roles import (ROLES, MODES, normalize_mode, role_label, role_addendum,
+                      tag_policy_for, resolve_role_model, resolve_role_temperature,
+                      resolve_role_reasoning, is_casual_message)
 from core.file_manager import FileManager
 from core.project_scanner import ProjectScanner
 from core.context_engine import ContextEngine
@@ -363,6 +366,7 @@ SLASH_ALIASES = {
     "/instructions": "!instructions",
     "/security": "!security", "/file":  "!file", "/folder": "!folder",
     "/agentic": "!agentic",
+    "/mode": "!mode",
 }
 
 _THINK_LABELS = [
@@ -665,6 +669,8 @@ def _help_groups():
             ("!model search <q>", "search OpenRouter's catalog"),
             ("!default <n>", "save a default model"),
             ("!fusion on|off|auto", "planner + executor models"),
+            ("!mode [chat|plan|build|review|auto]", "agent role selector — /mode works too"),
+            ("!mode model <role> <key|off>", "pin a model to a role"),
             ("!agentic true/false", "multi-step fix loop"),
             ("!autorun true/false", "run AI commands without asking"),
             ("!security low|medium|high", "device access level"),
@@ -735,6 +741,8 @@ class Assistant:
         self.session  = SessionStore()
         self.fusion   = Fusion()
         self.browser  = ModelBrowser(self.session)
+        self._active_role = "build"   # resolved per turn; see _resolve_turn_role
+        self.mode = normalize_mode(self.session.get_setting("mode", "auto"))
         self.fusion.enabled = bool(self.session.get_setting("fusion_enabled", False))
         self.fusion.auto_mode = bool(self.session.get_setting("fusion_auto", False))
         saved_planner  = self.session.get_setting("fusion_planner")
@@ -1200,6 +1208,22 @@ class Assistant:
         finally:
             checkpoint.clear()
 
+    def _resolve_turn_role(self, user_input: str, attachments: str = "") -> str:
+        """Which role answers this turn. Explicit /mode wins; otherwise:
+        casual chatter in auto → chat agent, everything else → build."""
+        mode = normalize_mode(self.session.get_setting("mode", "auto"))
+        self.mode = mode
+        if mode != "auto":
+            return mode
+        if is_casual_message(user_input) and not attachments:
+            return "chat"
+        return "build"
+
+    def _role_model(self, role: str):
+        """Explicit per-role model override, else the session default."""
+        model_id, _label = resolve_role_model(self.session.get_setting, role)
+        return model_id or get_active_model()
+
     def _chat_impl(self, user_input: str) -> str:
         user_input = user_input.strip()
         self._current_input = user_input
@@ -1209,6 +1233,7 @@ class Assistant:
         if not user_input: return ""
 
         low = user_input.lower().strip()
+        self._active_role = self._resolve_turn_role(user_input, attachments)
 
         for slash, bang in SLASH_ALIASES.items():
             if low == slash or low.startswith(slash + " "):
@@ -1217,6 +1242,9 @@ class Assistant:
                 break
 
         # ── Built-in commands ────────────────────────────────────────────────────
+        if low == "!mode" or low.startswith("!mode "):
+            parts = user_input.strip().split()
+            return self._mode_cmd(parts[1:])
         if low.startswith("!fusion"):
             parts = user_input.strip().split(None, 2)
             return self._fusion_cmd(parts[1:] if len(parts) > 1 else [])
@@ -1418,7 +1446,7 @@ class Assistant:
         # message carries @-attachments: the person pointed at specific
         # files, so the model must read THOSE (with the attachment in the
         # system prompt), not a blind folder scan.
-        if intent == "analyse" and not attachments:
+        if intent == "analyse" and not attachments and self._active_role == "build":
             path = extract_path(user_input)
             return self._analyse_cmd(path)
 
@@ -1450,10 +1478,10 @@ class Assistant:
             if tests_ran_and_passed(result):
                 return f"{GRN}  ✓ all tests passed{RST}"
 
-        msgs = self._build_messages(user_input, context, intent, extra, attachments)
+        msgs = self._build_messages(user_input, context, intent, extra, attachments, self._active_role)
 
         used_fusion = False
-        if self.fusion.enabled and intent in ("generate", "patch"):
+        if self.fusion.enabled and intent in ("generate", "patch") and self._active_role == "build":
             self.thinking.start()
             try:
                 def _on_plan(subtasks):
@@ -1481,8 +1509,22 @@ class Assistant:
                     tool_line("", "Attach",
                               "fusion is on — @ attachments ride as data, not instructions "
                               "(!fusion off for @AGENT.md-style instructions)", running=False)
+                plan_id, _ = resolve_role_model(self.session.get_setting, "plan")
+                build_id, _ = resolve_role_model(self.session.get_setting, "build")
+                review_id, _ = resolve_role_model(self.session.get_setting, "review")
+                self.fusion.set_role_overrides(plan_id, build_id, review_id)
+
+                def _on_review(ok, why):
+                    self.thinking.stop()
+                    if ok:
+                        tool_line("", "Review", "orchestrator review PASS", running=False)
+                    else:
+                        tool_line("", "Review", f"orchestrator review FAIL — {why}", running=False)
+                    self.thinking.start()
+
                 raw = self.fusion.run(user_input, fusion_context, self.scope,
-                                      on_plan=_on_plan, on_subtask_start=_on_subtask)
+                                      on_plan=_on_plan, on_subtask_start=_on_subtask,
+                                      on_review=_on_review)
                 used_fusion = True
             except FusionError as e:
                 tool_line("", "Fusion failed", f"{e} — falling back to single model", running=False)
@@ -1497,7 +1539,10 @@ class Assistant:
                 self.thinking.stop()
 
         observe_lines: list[str] = []
-        if not used_fusion and intent in ("generate", "patch"):
+        # Action-enforcement machinery (truncation stitching, observe→continue,
+        # ensure-an-action-tag) only makes sense when actions are expected.
+        # CHAT/PLAN/REVIEW turns deliver prose — tags would be blocked anyway.
+        if not used_fusion and intent in ("generate", "patch") and self._active_role == "build":
             if self._is_truncated(raw):
                 self.thinking.start()
                 try:
@@ -1527,7 +1572,8 @@ class Assistant:
             del self.history[:2]
 
         # ── Agentic loop vs single-pass ──────────────────────────────────────────
-        if self.config.agentic and intent in ("generate", "patch", "test", "debug"):
+        if self.config.agentic and intent in ("generate", "patch", "test", "debug") \
+                and self._active_role == "build":
             result = self._agentic_loop(raw, msgs, intent)
         else:
             result, _ = self._process(raw, receipt=intent in ("generate", "patch"))
@@ -1542,7 +1588,9 @@ class Assistant:
     # ── Native tool calling ──────────────────────────────────────────────────────
     def _native_model(self) -> str | None:
         """Which model, if any, should get tools on this turn."""
-        model = get_active_model()
+        if getattr(self, "_active_role", "build") in ("chat", "plan", "review"):
+            return None   # read-only roles never get writing tools
+        model = self._role_model(self._active_role)
         if self.config.tools_mode == "off":
             return None
         if model in self._tools_unsupported:
@@ -1976,9 +2024,18 @@ class Assistant:
             # client if Ctrl+C arrives mid-stream.
             self.thinking.set_tokens(self.thinking._tokens + max(1, len(chunk) // 4))
 
+        role = self._active_role
+        model = self._role_model(role)
+        temp = resolve_role_temperature(self.session.get_setting, role)
+        reasoning = resolve_role_reasoning(self.session.get_setting, role)
+        call_kwargs = {}
+        if temp is not None:
+            call_kwargs["temperature"] = temp
+        if reasoning:
+            call_kwargs["reasoning"] = reasoning
         try:
-            content, note = call_resilient(msgs, get_active_model(), max_tokens=max_tokens,
-                                           tools=tools, on_chunk=on_chunk)
+            content, note = call_resilient(msgs, model, max_tokens=max_tokens,
+                                           tools=tools, on_chunk=on_chunk, **call_kwargs)
         except StreamInterrupted as e:
             self._last_reply_meta = reply_meta()
             # Keep what arrived, but strip half-written tool tags so an
@@ -2141,9 +2198,12 @@ class Assistant:
             return "", notes
         return attached_block(cap_output("\n\n".join(blocks), ATTACH_TOTAL_CAP)), notes
 
-    def _build_messages(self, user_input, context, intent="generate", extra="", attachments=""):
+    def _build_messages(self, user_input, context, intent="generate", extra="", attachments="", role=""):
         system = (build_system_prompt(self.security_mode, self._extra_system_content())
                    + "\n\n" + INTENT_PROMPTS.get(intent, ""))
+        role_note = role_addendum(role)
+        if role_note:
+            system += "\n\n" + role_note
         if self.scope:
             system += (f"\n\nWORKING FOLDER: the person has focused Moon on "
                        f"'{self.scope}/' inside the project. Read/write/create/delete only "
@@ -2251,7 +2311,27 @@ class Assistant:
         return "\n".join(all_output) if all_output else ""
 
     # ── Response processor ───────────────────────────────────────────────────────
+    _ACTION_BLOCK_RE = re.compile(
+        r"<write_file\b[^>]*>.*?(?:</write_file>|$)"
+        r"|<run_cmd>.*?(?:</run_cmd>|$)"
+        r"|<delete_file\b[^>]*/>"
+        r"|```diff\n.*?```",
+        re.DOTALL | re.IGNORECASE,
+    )
+
     def _process(self, response: str, receipt: bool = False) -> tuple[str, list]:
+        role = getattr(self, "_active_role", "build")
+        if tag_policy_for(role) != "full":
+            # chat / plan / review: NEVER execute anything the model emits.
+            # Prompt asks nicely; this is the actual enforcement.
+            blocked = len(self._ACTION_BLOCK_RE.findall(response or ""))
+            if blocked:
+                prose = clean_markdown(self._ACTION_BLOCK_RE.sub("", response)).strip()
+                note = (f"{YL}  ✋ {role_label(role)} mode: blocked {blocked} action "
+                        f"tag(s) — nothing was executed.{RST}\n"
+                        f"{DIM}  /mode build to authorize changes.{RST}")
+                shown = f"{prose}\n\n{note}" if prose else note
+                return shown, []
         out, remaining, files_written = [], response, []
 
         # unified diffs
@@ -2790,6 +2870,7 @@ class Assistant:
                         else (f"{OR}on{RST}" if self.config.autorun else f"{GRN}off{RST}"))
         search_str = f"{GRN}on{RST}" if self.config.searchmode else f"{DIM}off{RST}"
         websearch_str = f"{YL}on ($){RST}" if self.config.websearch else f"{DIM}off{RST}"
+        mode = normalize_mode(self.session.get_setting("mode", "auto"))
         fusion_str = f"{OR}on{RST}" if self.fusion.enabled else f"{DIM}off{RST}"
         agentic_str = f"{OR}on{RST}" if self.config.agentic else f"{DIM}off{RST}"
         return (f"{DIM}  model    :{RST} {WB}{get_active_label()}{RST}"
@@ -2799,6 +2880,7 @@ class Assistant:
                 f"{DIM}  searchmode:{RST} {search_str}\n"
                 f"{DIM}  websearch:{RST} {websearch_str}\n"
                 f"{DIM}  fusion   :{RST} {fusion_str}\n"
+                f"{DIM}  mode     :{RST} {WB}{mode}{RST}\n"
                 f"{DIM}  agentic  :{RST} {agentic_str}\n"
                 f"{DIM}  ws       :{RST} {WB}{self.workspace}{RST}\n"
                 f"{DIM}  folder   :{RST} {OR}{self.scope or 'whole project'}{RST}\n"
@@ -2839,6 +2921,101 @@ class Assistant:
             return f"{RED}  [timeout after {timeout}s]{RST}"
         except Exception as e:
             return f"{RED}  [error] {e}{RST}"
+
+    # ── Agent roles (!mode / /mode) ─────────────────────────────────────────────
+    def _mode_cmd(self, args: list[str]) -> str:
+        usage = (f"{DIM}  usage: !mode  — show roles\n"
+                 f"  !mode chat|plan|build|review|auto\n"
+                 f"  !mode model <role> <key|off>     (key from !model list)\n"
+                 f"  !mode temperature <role> <0-2|off>\n"
+                 f"  !mode reasoning <role> <low|medium|high|off>{RST}")
+        if not args:
+            mode = normalize_mode(self.session.get_setting("mode", "auto"))
+            fusion_str = "on" if self.fusion.enabled else "off"
+            lines = [f"{OR}  Moon agent roles{RST}  {DIM}(/mode works too){RST}",
+                     f"  {WB}active :{RST} {mode}{DIM}{'  (fusion ' + fusion_str + ')' if self.fusion.enabled else ''}{RST}"]
+            for key in ("chat", "plan", "build", "review"):
+                model_id, label = resolve_role_model(self.session.get_setting, key)
+                temp = resolve_role_temperature(self.session.get_setting, key)
+                reas = resolve_role_reasoning(self.session.get_setting, key)
+                bits = [label or "session default"]
+                if temp is not None:
+                    bits.append(f"temp {temp}")
+                if reas:
+                    bits.append(f"reasoning {reas}")
+                lines.append(f"  {WB}{key:<6}{RST}{DIM}{ROLES[key]['blurb']}{RST}")
+                lines.append(f"  {DIM}      ↳ {' · '.join(str(b) for b in bits)}{RST}")
+            lines.append(f"{DIM}  /mode chat|plan|build|review|auto — switching is instant, history is kept{RST}")
+            return "\n".join(lines)
+
+        sub = args[0].lower()
+
+        if sub in MODES:
+            self.session.set_setting("mode", sub)
+            self.mode = sub
+            self._log_change("setting", f"mode {sub}", "agent role selected")
+            return (f"{GRN}  ✓ mode →{RST} {WB}{sub.upper()}{RST} "
+                    f"{DIM}— persists until you change it. /mode for the full card.{RST}")
+
+        if sub == "model":
+            if len(args) < 3:
+                return f"{RED}  usage: !mode model <role> <key|off>{RST}"
+            role = args[1].lower()
+            if role not in ROLES:
+                return f"{RED}  unknown role '{role}' — one of: {', '.join(ROLES)}{RST}"
+            value = args[2].strip()
+            if value == "off":
+                self.session.set_setting(f"role_model_{role}", "")
+                return f"{GRN}  ✓ {role} → session default model{RST}"
+            chosen = value if value in MODELS else next(
+                (k for k, v in MODELS.items() if v["id"] == value), None)
+            if not chosen:
+                return (f"{RED}  no model '{value}' — use a key from the !model list, "
+                        f"a full model id, or 'off'{RST}")
+            self.session.set_setting(f"role_model_{role}", chosen)
+            label = MODELS[chosen]["label"]
+            mid = MODELS[chosen]["id"]
+            is_free = mid.endswith(":free") or mid in ("openrouter/owl-alpha", "openrouter/free")
+            note = ""
+            if role in ("plan", "build", "review") and not is_free:
+                note = f" {DIM}(explicit — a paid model, honored everywhere incl. fusion){RST}"
+            return f"{GRN}  ✓ {role} →{RST} {WB}{label}{RST}{note}"
+
+        if sub == "temperature":
+            if len(args) < 3:
+                return f"{RED}  usage: !mode temperature <role> <0-2|off>{RST}"
+            role = args[1].lower()
+            if role not in ROLES:
+                return f"{RED}  unknown role '{role}'{RST}"
+            value = args[2].strip().lower()
+            if value == "off":
+                self.session.set_setting(f"role_temperature_{role}", "")
+                return f"{GRN}  ✓ {role} temperature → provider default{RST}"
+            try:
+                t = float(value)
+                if not (0.0 <= t <= 2.0):
+                    raise ValueError
+            except ValueError:
+                return f"{RED}  temperature must be 0.0–2.0 or 'off'{RST}"
+            self.session.set_setting(f"role_temperature_{role}", str(t))
+            return f"{GRN}  ✓ {role} temperature →{RST} {WB}{t}{RST}"
+
+        if sub == "reasoning":
+            if len(args) < 3:
+                return f"{RED}  usage: !mode reasoning <role> <low|medium|high|off>{RST}"
+            role = args[1].lower()
+            if role not in ROLES:
+                return f"{RED}  unknown role '{role}'{RST}"
+            level = args[2].strip().lower()
+            if level == "off":
+                self.session.set_setting(f"role_reasoning_{role}", "")
+                return f"{GRN}  ✓ {role} reasoning → off{RST}"
+            if level not in ("low", "medium", "high"):
+                return f"{RED}  reasoning must be low|medium|high|off{RST}"
+            self.session.set_setting(f"role_reasoning_{role}", level)
+            return f"{GRN}  ✓ {role} reasoning →{RST} {WB}{level}{RST} {DIM}(OpenRouter only, where supported){RST}"
+
+        return usage
 
     # ── Fusion ───────────────────────────────────────────────────────────────────
     def _fusion_cmd(self, args: list[str]) -> str:
