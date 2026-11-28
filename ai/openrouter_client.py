@@ -3,6 +3,7 @@ API Client — routes to OpenRouter, OpenAI, Anthropic, Gemini, or Custom endpoi
 """
 from __future__ import annotations  # PEP 604 annotations stay strings on 3.8
 import os, json, threading, time, urllib.request, urllib.error, urllib.parse
+import http.client
 from dataclasses import dataclass
 
 from ai.native_tools import as_anthropic_tools
@@ -369,8 +370,23 @@ def _read_sse(resp, on_chunk, meta: dict | None = None) -> str:
 
     Chunks are joined verbatim — boundaries inside tags or fences never
     affect parsing. Any finish_reason/usage sent in the frames is recorded.
+
+    Abnormal endings are *not* raised (except Ctrl+C): they return whatever
+    arrived and record `meta["stream_aborted"]` so the caller can decide
+    whether to continue the reply. Covered cases: an SSE `{"error": ...}`
+    frame, the connection dying mid-stream (http.client.HTTPException —
+    e.g. IncompleteRead — ConnectionError/OSError), and a stream that ends
+    with no [DONE] sentinel and no finish_reason. A clean finish_reason
+    ("stop"/"length"/…) or an explicit [DONE] is a normal end.
+
+    Reasoning-only replies: `delta.reasoning` chunks are accumulated into
+    `meta["reasoning_text"]` so the caller can fall back to them when the
+    model produced no content at all.
     """
     parts: list[str] = []
+    reasoning_parts: list[str] = []
+    saw_done = False
+    aborted: str | None = None
     try:
         for raw_line in resp:
             line = raw_line.decode("utf-8", errors="replace").strip()
@@ -378,22 +394,34 @@ def _read_sse(resp, on_chunk, meta: dict | None = None) -> str:
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
+                saw_done = True
                 break
             try:
                 frame = json.loads(data)
             except ValueError:
                 continue
+            if not isinstance(frame, dict):
+                continue
+            err = frame.get("error")
+            if err is not None:
+                # e.g. OpenRouter mid-stream: {"error": {"message": ...,"code": ...}}
+                aborted = (err.get("message") if isinstance(err, dict) else str(err)) \
+                    or "upstream stream error"
+                break
+            choices = frame.get("choices") or []
             if meta is not None:
                 if frame.get("usage"):
                     meta["usage"] = frame["usage"]
-                choices = frame.get("choices") or []
                 if choices and choices[0].get("finish_reason"):
                     meta["finish_reason"] = choices[0]["finish_reason"]
-            delta = (frame.get("choices") or [{}])[0].get("delta") or {}
+            delta = (choices or [{}])[0].get("delta") or {}
             chunk = delta.get("content") or ""
             if chunk:
                 parts.append(chunk)
                 on_chunk(chunk)
+            rchunk = delta.get("reasoning") or delta.get("reasoning_content") or ""
+            if rchunk:
+                reasoning_parts.append(rchunk)
     except KeyboardInterrupt:
         # Never throw away tokens the person already waited for. The caller
         # turns this into a message without running any tool tags in it.
@@ -401,6 +429,18 @@ def _read_sse(resp, on_chunk, meta: dict | None = None) -> str:
         if meta is not None:
             meta["interrupted"] = True
         raise StreamInterrupted(text)
+    except (http.client.HTTPException, ConnectionError, OSError) as exc:
+        # The connection died mid-stream — HTTPException covers
+        # IncompleteRead/BadStatusLine; ConnectionError covers
+        # reset/broken pipes; both usually surface raw (not as URLError).
+        aborted = f"{type(exc).__name__}: {exc}"
+    if meta is not None:
+        if reasoning_parts:
+            meta["reasoning_text"] = "".join(reasoning_parts)
+        if aborted:
+            meta["stream_aborted"] = aborted
+        elif not saw_done and "finish_reason" not in meta:
+            meta["stream_aborted"] = "stream ended without [DONE] or finish_reason"
     return "".join(parts)
 
 
@@ -491,10 +531,16 @@ def call_openrouter(messages: list, model: str,
                                     stop_reason=meta.get("stop_reason"),
                                     usage=meta.get("usage"), interrupted=True)
                         raise
+                    if not text and meta.get("reasoning_text"):
+                        # Reasoning-only reply (e.g. the model spent its whole
+                        # budget thinking). Fall back to the reasoning text,
+                        # like the non-streaming path does.
+                        text = meta["reasoning_text"].strip()
                     _note_reply(model=model, reply=text, streamed=True,
                                 finish_reason=meta.get("finish_reason"),
                                 stop_reason=meta.get("stop_reason"),
-                                usage=meta.get("usage"))
+                                usage=meta.get("usage"),
+                                interrupted=bool(meta.get("stream_aborted")))
                     return text
                 data = json.loads(resp.read().decode("utf-8"))
                 # Anthropic returns differently

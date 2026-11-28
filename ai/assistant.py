@@ -1553,7 +1553,7 @@ class Assistant:
                 finally:
                     self.thinking.stop()
                 if stitched is None:
-                    return (f"{RED}  ✗ model reply was truncated mid-file after 3 tries — "
+                    return (f"{RED}  ✗ the file was cut off mid-write after 3 tries — "
                             f"nothing was saved. Try again with a smaller request.{RST}")
                 raw = stitched
             self.thinking.start()
@@ -1980,9 +1980,19 @@ class Assistant:
         return parse_writes(reply, self._existing_content)[2]
 
     def _is_truncated(self, reply: str) -> bool:
-        reason = str(self._last_reply_meta.get("finish_reason")
-                     or self._last_reply_meta.get("stop_reason") or "").lower()
-        return reason == "length" and self._unclosed_write(reply)
+        meta = self._last_reply_meta or {}
+        reason = str(meta.get("finish_reason")
+                     or meta.get("stop_reason") or "").lower()
+        # "error" covers a model-side finish_reason=error and any stream the
+        # client marked aborted (SSE error frame, dropped [DONE], a
+        # mid-stream IncompleteRead/ConnectionResetError).
+        aborted = bool(meta.get("stream_aborted"))
+        if self._unclosed_write(reply):
+            return aborted or reason in ("length", "error")
+        if aborted and not (reply or "").strip():
+            # The stream died before any content arrived — retry it.
+            return True
+        return False
 
     def _stitch_truncated(self, reply: str, msgs: list) -> str | None:
         """Finish a cut-off write_file tag with up to three continuations."""
