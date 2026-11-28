@@ -15,7 +15,9 @@ from ai.browser import ModelBrowser
 from ai.fusion import Fusion, FusionError
 from ai.roles import (ROLES, MODES, normalize_mode, role_label, role_addendum,
                       tag_policy_for, resolve_role_model, resolve_role_temperature,
-                      resolve_role_reasoning, is_casual_message)
+                      resolve_role_reasoning, is_casual_message,
+                      is_continuation_message, is_review_request,
+                      is_plan_request)
 from core.file_manager import FileManager
 from core.project_scanner import ProjectScanner
 from core.context_engine import ContextEngine
@@ -1241,7 +1243,21 @@ class Assistant:
         self.mode = mode
         if mode != "auto":
             return mode
-        if is_casual_message(user_input) and not attachments:
+        if attachments:
+            return "build"
+        previous = getattr(self, "_active_role", "build")
+        if previous not in ("chat", "plan", "build", "review"):
+            previous = "build"
+        # Short "carry on" turns keep whatever role was active — a PLAN
+        # thread stays PLAN; auto never promotes plan→build on a bare
+        # "go ahead" (approval flows through !go / !mode build).
+        if is_continuation_message(user_input):
+            return previous
+        if is_review_request(user_input):
+            return "review"
+        if is_plan_request(user_input):
+            return "plan"
+        if is_casual_message(user_input):
             return "chat"
         return "build"
 

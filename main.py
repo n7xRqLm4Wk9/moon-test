@@ -5,7 +5,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config.settings import WORKSPACE_DIR, load_security_mode, _find_or_create_sandbox, storage_reachable, APP_VERSION
 from ai.assistant import Assistant
-from ai.router import get_active_label
+from ai.router import get_active_label, get_active_model
+from ai.roles import normalize_mode, role_label
 from ai.openrouter_client import test_connection, _load_env_file, ModelUnavailableError
 from core.session_store import SessionStore
 from core.change_logger import ChangeLogger
@@ -96,9 +97,22 @@ def parse_args():
 
 
 def get_prompt(assistant):
-    model = get_active_label().split("(")[0].strip()
+    """`[Auto Free . build] folder >` — mode, model tier and the role the
+    next/last turn resolves to, then the working folder."""
     label = assistant.scope or os.path.basename(assistant.workspace) or "project"
-    return f"{DIM}[{model}]{RST} {OR}{label}{RST} {WB}>{RST} "
+    try:
+        mode = normalize_mode(assistant.session.get_setting("mode", "auto"))
+    except Exception:
+        mode = "auto"
+    model_id = (get_active_model() or "").lower()
+    tier = "Free" if (model_id.endswith(":free")
+                      or model_id in ("openrouter/owl-alpha", "openrouter/free")) else "Paid"
+    if mode == "auto":
+        role = getattr(assistant, "_active_role", "build") or "build"
+        segment = f"Auto {tier} . {role}"
+    else:
+        segment = f"{role_label(mode).title()} {tier}"
+    return f"{DIM}[{segment}]{RST} {OR}{label}{RST} {WB}>{RST} "
 
 
 def resolve_workspace(explicit: str | None) -> tuple[str, str]:

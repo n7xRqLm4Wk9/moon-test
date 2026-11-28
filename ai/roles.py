@@ -147,6 +147,70 @@ def resolve_role_reasoning(getter, role_key: str):
     raw = str(_get(getter, f"role_reasoning_{role_key}")).strip().lower()
     return raw if raw in ("low", "medium", "high") else None
 
+# ── Auto-mode routing detectors ─────────────────────────────────────────────
+_CONTINUATIONS = ("fix it", "yes do it", "do it", "continue", "go ahead",
+                  "keep going", "go on", "yes", "go", "proceed")
+_CONTINUATION_EXACT_ONLY = {"yes", "go"}   # prefix matching would catch "go to…"
+
+
+def is_continuation_message(text: str) -> bool:
+    """A short 'carry on' message — routes to the PREVIOUS active role in
+    auto mode, never to a different one (a PLAN thread stays PLAN; nothing
+    auto-promotes it to BUILD without explicit approval)."""
+    t = (text or "").strip().lower().rstrip("!.…")
+    for suffix in (", please", " please"):
+        if t.endswith(suffix):
+            t = t[: -len(suffix)].rstrip()
+            break
+    if not t:
+        return False
+    for phrase in _CONTINUATIONS:
+        if t == phrase:
+            return True
+        if phrase in _CONTINUATION_EXACT_ONLY:
+            continue
+        if t.startswith(phrase + " ") or t.startswith(phrase + ","):
+            return True
+    return False
+
+
+_REVIEW_HEAD = re.compile(
+    r"^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+    r"(?:review|audit|critique|re-review)\b", re.I)
+_REVIEW_CAN = re.compile(
+    r"\b(?:can|could|would|will)\s+you\s+(?:please\s+)?"
+    r"(?:review|audit|critique)\b", re.I)
+
+
+def is_review_request(text: str) -> bool:
+    """Imperative/can-you framing of a review ask. Deliberately narrow:
+    'add a review feature' is BUILD work, not a review request."""
+    t = (text or "").strip()
+    return bool(_REVIEW_HEAD.match(t) or _REVIEW_CAN.search(t))
+
+
+_PLAN_HEAD = re.compile(
+    r"^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+    r"(?:make|create|draft|write|put together|sketch|outline)\s+(?:me\s+)?"
+    r"(?:a\s+|an\s+)?plan\b", re.I)
+_PLAN_CAN = re.compile(
+    r"\b(?:can|could|would|will)\s+you\s+(?:please\s+)?"
+    r"(?:make|create|draft|write)\s+(?:me\s+)?(?:a\s+|an\s+)?plan\b", re.I)
+_PLAN_BARE = re.compile(r"^plan\b", re.I)
+
+
+def is_plan_request(text: str) -> bool:
+    """An ask for a plan — including a bare imperative like 'plan the
+    refactor'. Noun-position 'plan' ('implement the plan') is BUILD work."""
+    t = (text or "").strip()
+    return bool(_PLAN_HEAD.match(t) or _PLAN_CAN.search(t) or _PLAN_BARE.match(t))
+
+
+_EXPLAIN_Q = re.compile(
+    r"^(?:what|whats|what's)\s+(?:does|is|are|do|can)\b"
+    r"|^(?:what|whats|what's)\s+\S.*\b(?:do|mean|about|happen)\s*\??$", re.I)
+
+
 # ── Casual-conversation detection (auto mode) ─────────────────────────────────
 _CODE_WORD = re.compile(
     r"\b(code|file|files|function|class|bug|fix|error|test|tests|install|run|build|"
@@ -161,7 +225,8 @@ _CASUAL_PHRASES = (
     "nice work", "great job", "you rock", "lol", "haha",
 )
 GREETINGS = frozenset({"hi", "hello", "hey", "yo", "sup", "hiya", "howdy",
-                       "greetings", "what's up", "whats up"})
+                       "greetings", "what's up", "whats up", "thx", "thnx",
+                       "ty", "kthx"})
 
 def is_casual_message(text: str) -> bool:
     """Conservative: only short, content-free messages go to the chat agent
@@ -172,6 +237,10 @@ def is_casual_message(text: str) -> bool:
         return False
     if any(tok in t for tok in ("@", "!")):
         return False                      # refs/commands are never casual
+    # Short read-only curiosity about a file or symbol ("what does
+    # utils.py do?") is a chat question, not a work order.
+    if _EXPLAIN_Q.match(t) and not _CODE_WORD.search(t):
+        return True
     if _FILE_REF.search(t):
         return False
     if _CODE_WORD.search(t):
