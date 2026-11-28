@@ -69,7 +69,17 @@
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal in">
-          <h2>What’s new in 2.3.0</h2>
+          <h2>What’s new in 2.4.0</h2>
+          <ul>
+            <li><strong>Three tool protocols, picked per model.</strong> Native tool calling where the model supports it, a JSON-in-text protocol in between, and Moon’s tag grammar as the always-works fallback — detected once per model, cached in <code>config/tool_protocol_cache.json</code>. A model that rejects <code>tools</code> is never offered them again.</li>
+            <li><strong>New read-only tools.</strong> <code>grep</code> (regex with literal fallback, optional filename filter) and <code>glob</code> (find files by pattern — <code>*.py</code>, <code>src/**/*.py</code>) join <code>read_file</code>, <code>search_code</code> and <code>list_dir</code>. Read-only roles can use them too — <code>/mode review</code> still can’t write.</li>
+            <li><strong><code>!context lazy|full</code>.</strong> <code>full</code> (default) pre-attaches mentioned files and the project tree. <code>lazy</code> attaches nothing — the model pulls files on demand with its tools (git status still rides along). Persisted; <code>/context</code> works too.</li>
+            <li><strong>PLAN → <code>!go</code>.</strong> Plan turns end with a pointer to <code>!go</code> (or <code>!mode build</code>); approving injects the approved plan into the build turn. Nothing is written during planning.</li>
+            <li><strong>Long sessions keep their context.</strong> Past ~1k tokens of rolling digest, Moon makes one cheap model pass to summarize older history instead of dropping it. Short sessions never touch the network for this.</li>
+            <li><strong>Fusion and REVIEW verify for real.</strong> Fixed internal tools — syntax checks, project tests, a cross-file consistency check with a targeted repair pass — produce evidence-based PASS/FAIL. A FAIL never reports unverified success; the single model takes over instead.</li>
+            <li><strong>Release integrity, end to end.</strong> The updater and both launchers verify the release ZIP against <code>SHA256SUMS</code> before installing — GitHub hosts only, ETag-aware, fail-closed. A mismatch is a refusal, never an install.</li>
+          </ul>
+          <h3>Earlier in 2.3.0</h3>
           <ul>
             <li><strong>Agent modes (roles).</strong> <code>!mode chat|plan|build|review|auto</code> — Moon works as four specialized agents on the existing Fusion orchestrator: CHAT (natural conversation — no files, no commands, no plans), PLAN (structured plans; never silently implements), BUILD (writes code, runs commands, tests, verifies), REVIEW (independent read-only QA — ranked findings with concrete fixes; never modifies files on its own). <code>auto</code> (default) routes casual messages to CHAT and work to BUILD; the role persists until you change it and history is kept across switches.</li>
             <li><strong>Enforced, not requested.</strong> Chat/plan/review turns cannot execute action tags — the gate lives in the response processor, and read-only roles never receive writing tools, fusion, or the agentic loop. Simple conversations can no longer trigger coding workflows.</li>

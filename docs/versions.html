@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moon — Versions &amp; Downloads</title>
-  <meta name="description" content="Every Moon release in one place: v2.3.0 (latest), v2.2.3, v2.2.2, v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
+  <meta name="description" content="Every Moon release in one place: v2.4.0 (latest), v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
   <meta name="theme-color" content="#060607">
   <meta property="og:title" content="Moon — Versions &amp; Downloads">
-  <meta property="og:description" content="Download Moon v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
+  <meta property="og:description" content="Download Moon v2.4.0, v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://n7xrqlm4wk9.github.io/moon-test/versions.html">
   <meta property="og:image" content="https://n7xrqlm4wk9.github.io/moon-test/og.jpg">
@@ -36,7 +36,7 @@
       <nav class="nav" id="nav" aria-label="Primary">
         <a href="index.html">Home</a>
         <a href="docs.html">Docs</a>
-        <a href="#v230">v2.3.0</a>
+        <a href="#v240">v2.4.0</a>
         <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
       <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Toggle menu">
@@ -54,14 +54,69 @@
 
     <div class="container version-list">
 
-      <article class="version-card version-latest reveal in" id="v230">
+      <article class="version-card version-latest reveal in" id="v240">
         <div class="version-head">
           <div>
-            <p class="version-number">v2.3.0</p>
+            <p class="version-number">v2.4.0</p>
             <p class="version-date">Latest release · this is what ships on this site</p>
           </div>
           <span class="pill pill-ok">LATEST</span>
         </div>
+        <h2 class="version-title">Smarter tool use — protocols, grep/glob, on-demand context</h2>
+        <ul class="version-notes">
+          <li><strong>Three tool protocols, picked per model.</strong> Native tool calling where the model supports it, a JSON-in-text protocol in between, and Moon’s tags as the always-works fallback — detected once per model, cached in <code>config/tool_protocol_cache.json</code>, honored on later turns. Models that reject <code>tools</code> are never offered them again.</li>
+          <li><strong>New read-only tools.</strong> <code>grep</code> (regex with literal fallback, optional <code>glob</code> filename filter, <code>ignore_case</code>) and <code>glob</code> (find files by pattern — <code>*.py</code>, <code>**/*.py</code>) join <code>read_file</code>, <code>search_code</code> and <code>list_dir</code>. Read-only roles keep using them; mutating tools stay blocked.</li>
+          <li><strong><code>!context lazy|full</code>.</strong> <code>full</code> (default) pre-attaches mentioned files and the project tree, as before. <code>lazy</code> attaches nothing — the model pulls files on demand with its tools (git status still rides along). Persisted; <code>/context</code> works too; best with tool-capable models.</li>
+          <li><strong>PLAN → <code>!go</code>.</strong> Plan turns end with a pointer to <code>!go</code> (or <code>!mode build</code>). Approving flips to build and injects the approved plan into that turn — one-shot, nothing written during planning. <code>go</code> and <code>yes build it</code> work too.</li>
+          <li><strong>Long sessions keep their context.</strong> Past ~1k tokens of rolling digest, Moon makes one cheap model pass to fold older history into a single session-summary line instead of dropping it. Short sessions stay offline.</li>
+          <li><strong>Fusion &amp; REVIEW verify for real.</strong> Fixed internal tools — syntax checks, project tests, cross-file consistency with targeted repair — drive evidence-based PASS/FAIL. A FAIL gates the build receipt and falls back to the single model instead of reporting unverified success.</li>
+          <li><strong>Release integrity, end to end.</strong> Updater and launchers verify the tag ZIP against <code>SHA256SUMS</code> before installing — GitHub hosts only, ETag-aware, fail-closed. This release ships its own sums file.</li>
+        </ul>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.4.0.zip">Download moon-v2.4.0.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.4.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <code class="clone-line">git clone --branch v2.4.0 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+        <details class="version-details">
+          <summary class="version-toggle">What changed in v2.4.0 <span class="chev" aria-hidden="true">⌄</span></summary>
+          <div class="version-changes">
+            <div>
+              <h3>Added since v2.3.0</h3>
+              <ul>
+                <li>JSON-in-text tool protocol — the middle tier between native tools and tags (<code>{"tool": "write_file", "args": {...}}</code>, fenced or single-line)</li>
+                <li>Per-model protocol detection cached on disk (<code>config/tool_protocol_cache.json</code>); native rejection falls back to JSON in the same turn; repeated JSON misfires downgrade to tags</li>
+                <li><code>grep</code> and <code>glob</code> read-only tools (native + JSON protocols), exposed to read-only roles</li>
+                <li><code>!context lazy|full</code> (+ <code>/context</code>, persisted, corrupt values fall back to <code>full</code>)</li>
+                <li>PLAN → <code>!go</code> approval handoff (<code>!mode build</code> carries the plan once too)</li>
+                <li>Token-threshold digest summarization for long sessions</li>
+                <li>Golden end-to-end evals: one-prompt snake, tictactoe drift catch/repair, plan→<code>!go</code>→build, casual chat never writes</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Fixed since v2.3.0</h3>
+              <ul>
+                <li>Interrupted streamed replies no longer half-write files — error/abort paths save nothing and ask you to continue</li>
+                <li>Fusion review now rests on fixed internal tools (syntax, project tests, consistency check), not model self-report; FAIL gates the output</li>
+                <li>Fusion cross-file consistency static check with targeted repair pass</li>
+                <li><code>untrusted_block()</code> neutralizes marker lookalikes inside wrapped untrusted content</li>
+                <li>Mode-gate matrix hard-blocks mutating native tools in read-only roles</li>
+                <li>Release ZIP verification in updater and launchers (fail-closed, GitHub-only hosts, ETag cache)</li>
+                <li>Tags remain the universal fallback — nothing that worked in v2.3.0 breaks</li>
+              </ul>
+            </div>
+          </div>
+        </details>
+      </article>
+
+      <details class="version-card version-collapse" id="v230">
+        <summary class="version-summary">
+          <span class="version-number">v2.3.0</span>
+          <span class="pill pill-warn">PREVIOUS</span>
+          <span class="version-summary-title">Agent modes</span>
+          <span class="version-chevron" aria-hidden="true">+</span>
+        </summary>
+        <div class="version-body">
+        <p class="version-date">November 2026 · the agent-modes release</p>
         <h2 class="version-title">Agent modes — CHAT · PLAN · BUILD · REVIEW</h2>
         <ul class="version-notes">
           <li><strong>Four specialized roles, one orchestrator.</strong> <code>!mode chat|plan|build|review|auto</code> (<code>/mode</code> too) — Moon works as the right agent for the job, layered on the existing Fusion pipeline, not a competing system. <code>auto</code> sends casual messages to CHAT and implementation work to BUILD.</li>
@@ -102,7 +157,8 @@
             </div>
           </div>
         </details>
-      </article>
+        </div>
+      </details>
 
       <details class="version-card version-collapse" id="v223">
         <summary class="version-summary">

@@ -4,6 +4,14 @@ A terminal AI coding assistant for Termux on Android. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
+**v2.4.0** — Smarter tool use: native tool calling, a JSON-in-text
+protocol in between and Moon's tags as the always-works fallback — picked
+per model and cached on disk. New read-only `grep` (regex) and `glob`
+tools. `!context lazy|full` — on-demand project context. `!go` approves a
+stored plan and builds it. Long sessions summarize their digest with one
+cheap model pass instead of dropping older context. Fusion and REVIEW
+verify with fixed internal tools; the launchers and updater verify every
+release ZIP against SHA256SUMS before installing.
 **v2.3.0** — Agent modes: `!mode chat|plan|build|review|auto`. Moon works
 as four specialized agents layered on the existing Fusion orchestrator —
 CHAT (natural conversation, no files), PLAN (structured plans, never
