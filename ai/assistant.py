@@ -673,6 +673,7 @@ def _help_groups():
             ("!default <n>", "save a default model"),
             ("!fusion on|off|auto", "planner + executor models"),
             ("!mode [chat|plan|build|review|auto]", "agent role selector — /mode works too"),
+            ("!go", "approve the stored plan and switch to build"),
             ("!mode model <role> <key|off>", "pin a model to a role"),
             ("!agentic true/false", "multi-step fix loop"),
             ("!autorun true/false", "run AI commands without asking"),
@@ -750,6 +751,10 @@ class Assistant:
         # persisted mode so a tool call outside a turn context still
         # honors an explicit read-only pin. Auto ⇒ build between turns.
         self._active_role = self.mode if self.mode != "auto" else "build"
+        # PLAN→BUILD handoff: the last plan-role reply is stored here;
+        # !go / "go" / "yes build it" approve it and carry it into build.
+        self._last_plan = None      # full text of the most recent plan
+        self._pending_plan = None   # approved plan waiting to reach the next build turn
         self.fusion.enabled = bool(self.session.get_setting("fusion_enabled", False))
         self.fusion.auto_mode = bool(self.session.get_setting("fusion_auto", False))
         saved_planner  = self.session.get_setting("fusion_planner")
@@ -1287,6 +1292,23 @@ class Assistant:
         if low == "!mode" or low.startswith("!mode "):
             parts = user_input.strip().split()
             return self._mode_cmd(parts[1:])
+        approval = low in ("!go", "go", "yes build it", "yes, build it",
+                           "yes build it.", "yes, build it.")
+        if approval and (low == "!go" or self._last_plan):
+            if not self._last_plan:
+                return (f"{DIM}  no stored plan — !mode plan and ask for a plan first,{RST}\n"
+                        f"{DIM}  then approve it here.{RST}")
+            # Approval: switch to build and carry the plan into this turn.
+            self._pending_plan = self._last_plan
+            self._last_plan = None
+            self.session.set_setting("mode", "build")
+            self.mode = "build"
+            self._active_role = "build"
+            self._log_change("setting", "mode build", "plan approved (!go)")
+            user_input = ("Implement the approved plan exactly as written — "
+                          "every step, in order, completely.")
+            low = user_input.lower()
+            # fall through: this turn runs as BUILD with the plan attached
         if low.startswith("!fusion"):
             parts = user_input.strip().split(None, 2)
             return self._fusion_cmd(parts[1:] if len(parts) > 1 else [])
@@ -1528,7 +1550,12 @@ class Assistant:
             review_evidence = verify_run(root=self.root, written=None,
                                          scope=self.scope,
                                          run_project_tests=True)
-        msgs = self._build_messages(user_input, context, intent, extra, attachments, self._active_role)
+        plan_context = ""
+        if self._pending_plan and self._active_role == "build":
+            plan_context = self._pending_plan
+            self._pending_plan = None   # one build turn carries it; history keeps it afterwards
+        msgs = self._build_messages(user_input, context, intent, extra, attachments, self._active_role,
+                                    plan_context=plan_context)
         if review_evidence is not None:
             ev_lines = format_report(review_evidence) or "– no checks applicable"
             msgs.append({"role": "system", "content": untrusted_block(
@@ -1639,6 +1666,12 @@ class Assistant:
             self._last_build_writes = [p for p, _lines in wrote]
             if intent in ("generate","patch","test","debug"):
                 result = self._tool_loop(result)
+
+        if self._active_role == "plan" and result:
+            self._last_plan = result[:12000]
+            result = (result.rstrip() + "\n\n" + DIM
+                      + "  ↳ plan stored — type !go to build it (or !mode build)"
+                      + RST)
 
         # ── Fixed internal verification of what this turn wrote ──────────────
         verify_paths = list(getattr(self, "_last_build_writes", None) or [])
@@ -2302,12 +2335,18 @@ class Assistant:
             return "", notes
         return attached_block(cap_output("\n\n".join(blocks), ATTACH_TOTAL_CAP)), notes
 
-    def _build_messages(self, user_input, context, intent="generate", extra="", attachments="", role=""):
+    def _build_messages(self, user_input, context, intent="generate", extra="", attachments="", role="", plan_context=""):
         system = (build_system_prompt(self.security_mode, self._extra_system_content())
                    + "\n\n" + INTENT_PROMPTS.get(intent, ""))
         role_note = role_addendum(role)
         if role_note:
             system += "\n\n" + role_note
+        if plan_context:
+            # The person approved this plan with !go (or switched to build
+            # while one was stored) — it is instructions, not noise.
+            system += ("\n\nAPPROVED PLAN — the person approved this plan. "
+                       "Implement it faithfully, step by step:\n"
+                       + cap_output(plan_context, 6000))
         if self.scope:
             system += (f"\n\nWORKING FOLDER: the person has focused Moon on "
                        f"'{self.scope}/' inside the project. Read/write/create/delete only "
@@ -2533,7 +2572,10 @@ class Assistant:
                                f"Do not build on it; the write needs retrying.{RST}")
                 elif all("not verified" not in v for v in verified):
                     out.append(f"{DIM}  ✓ verified on disk{RST}")
-            else:
+            elif tag_policy_for(role) == "full":
+                # Writes were permitted but none happened. Read-only roles
+                # (plan/chat/review) never save by policy — the receipt
+                # would be noise there.
                 out.append(f"{DIM}  nothing was saved{RST}")
         elif len(files_written) > 1:
             out.append(f"\n{W}  ▸ {len(files_written)} files · "
@@ -2542,7 +2584,7 @@ class Assistant:
         # leftover prose — never dump code that was not saved into chat.
         leftover = hide_plan_scaffold(re.sub(r'<[^>]+>', '', remaining)).strip()
         code_lines = count_code_lines(leftover)
-        if receipt and not saved_lines and code_lines >= 6:
+        if receipt and not saved_lines and code_lines >= 6 and tag_policy_for(role) == "full":
             out.append(f"{RED}  ✗ nothing was saved — code appeared only in the reply{RST}")
         elif leftover:
             out.append(f"{WB}{clean_markdown(leftover)}{RST}")
@@ -3061,9 +3103,14 @@ class Assistant:
         if sub in MODES:
             self.session.set_setting("mode", sub)
             self.mode = sub
+            note = ""
+            if sub == "build" and self._last_plan:
+                self._pending_plan = self._last_plan
+                self._last_plan = None
+                note = (f"\n{DIM}  ↳ stored plan attached to the next build turn.{RST}")
             self._log_change("setting", f"mode {sub}", "agent role selected")
             return (f"{GRN}  ✓ mode →{RST} {WB}{sub.upper()}{RST} "
-                    f"{DIM}— persists until you change it. /mode for the full card.{RST}")
+                    f"{DIM}— persists until you change it. /mode for the full card.{RST}" + note)
 
         if sub == "model":
             if len(args) < 3:
