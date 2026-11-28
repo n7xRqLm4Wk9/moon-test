@@ -39,6 +39,22 @@ TOOL_SPECS = (
         "properties": {"path": {"type": "string"}},
         "required": ["path"],
     }),
+    ("search_code", "Search the working folder for a case-insensitive substring. Returns rel:line matches (max 50).", {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string"},
+            "path": {"type": "string",
+                      "description": "Optional subdirectory to scope the search"},
+        },
+        "required": ["query"],
+    }),
+    ("list_dir", "List entries of a directory inside the working folder.", {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string",
+                      "description": "Directory relative to the working folder root (default: root)"},
+        },
+    }),
     ("delegate", "Ask a tool-less helper model for a short report.", {
         "type": "object",
         "properties": {

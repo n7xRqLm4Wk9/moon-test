@@ -39,6 +39,8 @@ W    = "\033[37m"
 
 MAX_HISTORY   = 16
 MAX_FIX_LOOPS = 3
+SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv",
+                       ".idea", ".vscode", "dist", "build", ".next", ".moon-backups"})
 MAX_ITERATIONS = 6   # agentic loop max iterations — was 3; that cut off
                       # multi-step jobs (e.g. a build needing two rounds
                       # of fixes plus a re-run) before they finished
@@ -1212,7 +1214,8 @@ class Assistant:
                      if os.path.exists(os.path.join(self.workspace, f))]
         status("Thinking")
         agent_header(user_input[:60])
-        context = self.ctx.build_context(user_input, self.scope)
+        context = self.ctx.build_context(user_input, self.scope,
+                                         model=get_active_model())
         git_ctx = get_git_context(self.workspace, max_chars=400)
         if git_ctx:
             context = git_ctx + ("\n\n" + context if context else "")
@@ -1415,6 +1418,88 @@ class Assistant:
         raw, _ = call_resilient(msgs, get_active_model(), max_tokens=1200, retries=1)
         return str(raw)[:6000]
 
+    # ── read-only tools: search_code / list_dir ─────────────────────────────
+    def _tool_search_code(self, args: dict) -> str:
+        query = str(args.get("query", "")).strip()
+        sub = str(args.get("path", "")).strip()
+        if len(query) < 2:
+            return "search_code needs a query of at least 2 characters"
+        base = os.path.join(self.root, sub) if sub else self.root
+        safe, resolved = validate_path(base, self.root, self.config)
+        if not safe:
+            return f"blocked path (outside working folder): {sub}"
+        if not os.path.isdir(resolved):
+            return f"not a directory: {sub or '.'}"
+        results, files_scanned, truncated = [], 0, False
+        lowered = query.lower()
+        for root_, dirs, files in os.walk(resolved):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+            for fname in files:
+                fp = os.path.join(root_, fname)
+                try:
+                    if os.path.getsize(fp) > 1_000_000:
+                        continue
+                except OSError:
+                    continue
+                files_scanned += 1
+                try:
+                    with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                        for i, line in enumerate(f, 1):
+                            if lowered in line.lower():
+                                rel = os.path.relpath(fp, self.workspace)
+                                results.append(f"{rel}:{i}: {line.rstrip()[:200]}")
+                                if len(results) >= 50:
+                                    truncated = True
+                                    break
+                except Exception:
+                    continue
+                if truncated:
+                    break
+            if truncated:
+                break
+        if not results:
+            return f"no matches for '{query}' ({files_scanned} files scanned)"
+        head = f"{len(results)} match(es) for '{query}'"
+        head += " (truncated at 50)" if truncated else ""
+        return head + "\n" + "\n".join(results)
+
+    def _tool_list_dir(self, args: dict) -> str:
+        sub = str(args.get("path", "")).strip()
+        target = os.path.join(self.root, sub) if sub else self.root
+        safe, resolved = validate_path(target, self.root, self.config)
+        if not safe:
+            return f"blocked path (outside working folder): {sub}"
+        if not os.path.isdir(resolved):
+            return f"not a directory: {sub}"
+        try:
+            entries = list(os.scandir(resolved))
+        except OSError as e:
+            return f"can't list {sub}: {e}"
+        dirs = sorted([e for e in entries if e.is_dir(follow_symlinks=False)],
+                      key=lambda e: e.name)
+        files = sorted([e for e in entries if e.is_file(follow_symlinks=False)],
+                       key=lambda e: e.name)
+        lines = [f"[{os.path.relpath(resolved, self.workspace) or '.'}]",
+                 f"{len(dirs)} dir(s), {len(files)} file(s)"]
+        shown = 0
+        for e in dirs:
+            if shown >= 200:
+                break
+            lines.append(f"  {e.name}/")
+            shown += 1
+        for e in files:
+            if shown >= 200:
+                break
+            try:
+                size = e.stat(follow_symlinks=False).st_size
+            except OSError:
+                size = 0
+            lines.append(f"  {e.name}  ({size} B)")
+            shown += 1
+        if len(dirs) + len(files) > 200:
+            lines.append("  … truncated at 200 entries")
+        return "\n".join(lines)
+
     def _execute_tool(self, call: dict) -> str:
         name = call.get("name")
         args = parse_arguments(call.get("arguments"))
@@ -1423,6 +1508,8 @@ class Assistant:
             if name == "edit_file":     return self._tool_edit(args)
             if name == "read_file":     return self._tool_read(args)
             if name == "run_cmd":       return self._tool_run(args)
+            if name == "search_code":  return self._tool_search_code(args)
+            if name == "list_dir":     return self._tool_list_dir(args)
             if name == "delete_file":   return self._tool_delete(args)
             if name == "delegate":
                 return self._delegate(str(args.get("task", "")), args.get("files"),

@@ -292,8 +292,10 @@ that already arrived and applies no partial file edits.
 Models whose ids start with `z-ai/`, `anthropic/` or `openai/` (plus direct
 `claude-*` / `gpt-*` ids) can use Moon's native tools instead of the usual
 `<write_file>` tags: `write_file`, `edit_file` (exact, unique match),
-`read_file`, `run_cmd`, `delete_file` and `delegate`. Every one goes through
-the same path validation, command guard, undo backups and confirmation
+`read_file`, `search_code` (grep-style, max 50 matches), `list_dir`
+(dirs first, max 200 entries), `run_cmd`, `delete_file` and `delegate`.
+`search_code` and `list_dir` are read-only. Every one goes through the
+same path validation, command guard, undo backups and confirmation
 prompts as tag mode. `!tools auto|on|off` controls this (persisted); if an
 API rejects `tools`, that model is marked unsupported for the session and
 Moon silently returns to tags. `!subagents on|off` allows up to three
@@ -316,10 +318,26 @@ priority.
 
 ## Development
 
-Run the stdlib suite with `python3 -m unittest discover -s tests`. The
-GitHub Actions equivalent is kept at `docs/ci-tests.yml`; copy it to
+Run the stdlib suite with `python3 -m unittest discover -s tests`. This
+includes an offline golden-task eval (`tests/test_agent_eval.py`) that drives
+the whole agent loop end-to-end — fix-a-bug, create-a-file, plan-only re-ask,
+and a destructive-command refusal — against a scripted model, so loop-level
+regressions fail even when the unit pieces still pass. The GitHub Actions
+equivalent is kept at `docs/ci-tests.yml`; copy it to
 `.github/workflows/tests.yml` when the GitHub token has the `workflows`
 permission (this sandbox's token does not, so it cannot push that path).
+
+`tools/check_models.py` verifies every OpenRouter model id in Moon's
+built-in list still exists on the OpenRouter API:
+
+```bash
+python3 tools/check_models.py
+```
+
+Exit code is `0` when all ids are current, `1` when some are stale (each
+stale id is printed), and `2` when the API is unreachable. Direct
+(non-OpenRouter) ids are listed as uncheckable and skipped. Run it before a
+release — free ids tend to rot first.
 
 ## License
 

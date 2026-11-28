@@ -4,8 +4,28 @@ from core.file_manager import FileManager
 from core.project_scanner import ProjectScanner
 from core.sanitize import sanitize_file_content
 
-TOKEN_BUDGET  = 2500
+TOKEN_BUDGET  = 2500   # default when no model hint is given
 SNIPPET_RADIUS = 25
+
+# Context-window-aware retrieval budgets, in characters. Free/small models
+# stay lean; big-context models may see much more of the repo per prompt.
+# Unknown models get the default. Numbers are deliberately conservative —
+# Moon's own tool scaffolding rides in the same prompt.
+_MODEL_CHAR_BUDGETS = (
+    ("claude", 60000), ("anthropic/", 60000), ("gpt-4", 60000), ("openai/", 50000),
+    ("gemini", 60000), ("google/", 60000), ("deepseek", 24000), ("z-ai/", 24000),
+    ("qwen", 16000), ("mistral", 16000), ("meta-llama", 16000), ("kimi", 40000),
+    ("nemotron", 32000), ("poolside", 32000),
+)
+
+def token_budget_for(model) -> int:
+    m = (model or "").lower()
+    for marker, budget in _MODEL_CHAR_BUDGETS:
+        if marker in m:
+            return budget
+    return TOKEN_BUDGET
+
+
 CODE_EXTENSIONS = {".py",".js",".ts",".jsx",".tsx",".java",".go",".rs",".c",".cpp",".h",".cs",".html",".css",".json",".yaml",".yml",".sh",".sql"}
 SKIP_CONTEXT = {"hi","hello","hey","thanks","ok","okay","yes","no","sure","cool","nice","great","good"}
 
@@ -15,13 +35,13 @@ class ContextEngine:
         self.fm = FileManager(workspace)
         self.scanner = ProjectScanner(workspace)
 
-    def build_context(self, query: str, scope: str = "") -> str:
+    def build_context(self, query: str, scope: str = "", model: str = None) -> str:
         q = query.lower().strip()
         if any(q.startswith(s) for s in SKIP_CONTEXT): return ""
         if len(query.split()) < 4 and not re.search(r'\w+\.\w{1,6}', query): return ""
 
         parts = []
-        budget = TOKEN_BUDGET
+        budget = token_budget_for(model)
         mentioned = self._extract_file_mentions(query)
         if scope:
             scope_prefix = scope.rstrip("/") + "/"
