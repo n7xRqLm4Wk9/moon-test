@@ -741,8 +741,11 @@ class Assistant:
         self.session  = SessionStore()
         self.fusion   = Fusion()
         self.browser  = ModelBrowser(self.session)
-        self._active_role = "build"   # resolved per turn; see _resolve_turn_role
         self.mode = normalize_mode(self.session.get_setting("mode", "auto"))
+        # Resolved per turn (see _resolve_turn_role); seeded from the
+        # persisted mode so a tool call outside a turn context still
+        # honors an explicit read-only pin. Auto ⇒ build between turns.
+        self._active_role = self.mode if self.mode != "auto" else "build"
         self.fusion.enabled = bool(self.session.get_setting("fusion_enabled", False))
         self.fusion.auto_mode = bool(self.session.get_setting("fusion_auto", False))
         saved_planner  = self.session.get_setting("fusion_planner")
@@ -1786,6 +1789,13 @@ class Assistant:
 
     def _execute_tool(self, call: dict) -> str:
         name = call.get("name")
+        # Read-only roles never execute mutating or delegating tools —
+        # belt and braces behind "they never get the specs in the first
+        # place": a slipped spec or a model inventing the call itself
+        # still hits this wall.
+        if getattr(self, "_active_role", "build") != "build" and name in (
+                "write_file", "edit_file", "run_cmd", "delete_file", "delegate"):
+            return f"blocked: {name} is not available in {self._active_role} mode"
         args = parse_arguments(call.get("arguments"))
         try:
             if name == "write_file":    return self._tool_write(args)
