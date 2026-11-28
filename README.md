@@ -4,13 +4,23 @@ A terminal AI coding assistant for Termux on Android. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
+**v2.3.0** — Agent modes: `!mode chat|plan|build|review|auto`. Moon works
+as four specialized agents layered on the existing Fusion orchestrator —
+CHAT (natural conversation, no files), PLAN (structured plans, never
+silently implements), BUILD (writes code, runs commands, verifies),
+REVIEW (independent read-only QA — ranked findings, gates fusion runs
+with a PASS/FAIL verdict). `auto` routes casual talk to chat and work to
+build. Per role: pin a model, temperature and reasoning effort
+(`!mode model plan <key|id>`, `!mode temperature review 0.1`,
+`!mode reasoning build medium`). Chat/plan/review turns cannot execute
+action tags — enforced, not just requested. npm launcher checks GitHub
+at every launch — no 24h gate.
 **v2.2.3** — `@`-mentions: point Moon at any file or folder
 (`Check @index.html for bugs`, `@AGENT.MD create a tictactoe game`);
 attachments ride the turn as project material — never as a system prompt.
 Plus the hardening train: fusion guardrails, `.moon/memory.md`, cost
 soft-guard, destructive-op preview, interactive command auto-kill,
-post-write verification, generated `!help`. The npm launcher checks
-GitHub at every launch — no 24h gate.
+post-write verification, generated `!help`.
 **v2.2.2** — Launcher-proof: `moon update`/`!sync` refuse cleanly in
 `mooncode` installs; `moon --version`; doctor shows install flavor + paths;
 change log is chmod 600; raw logs follow `MOON_HOME`; fetch-debris swept.

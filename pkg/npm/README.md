@@ -14,7 +14,7 @@ time and starts it. Your OpenRouter key, sessions and logs live in
 package is published once and never needs to chase Moon's releases.
 
 - State folder: `~/.moon` (override `MOON_HOME`)
-- Pinned release: `MOON_TAG=v2.2.3 mooncode`
+- Pinned release: `MOON_TAG=v2.3.0 mooncode`
 - Cache-only (offline-safe): `MOON_NO_UPDATE_CHECK=1 mooncode`
 - Python 3.8+ required (Moon is pure Python stdlib; Termux: `pkg install python`)
 
@@ -28,4 +28,6 @@ History: `mooncode@2.2.3` was re-cut against Moon v2.2.3 by maintainer
 decision. Unlike 2.2.2 it carries a real launcher change: every launch now
 checks GitHub for a newer release and updates automatically — the old
 24h “wait for the window” gate is gone. Fail-soft offline behavior is
-unchanged (newest cached release starts).
+unchanged (newest cached release starts). `mooncode@2.3.0` does not
+exist on purpose: Moon v2.3.0 changed no launcher code, so
+`mooncode@2.2.3` fetches it at run time — the package stays frozen.

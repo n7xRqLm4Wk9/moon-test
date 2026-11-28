@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moon — Versions &amp; Downloads</title>
-  <meta name="description" content="Every Moon release in one place: v2.2.3 (latest), v2.2.2, v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
+  <meta name="description" content="Every Moon release in one place: v2.3.0 (latest), v2.2.3, v2.2.2, v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
   <meta name="theme-color" content="#060607">
   <meta property="og:title" content="Moon — Versions &amp; Downloads">
-  <meta property="og:description" content="Download Moon v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
+  <meta property="og:description" content="Download Moon v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://n7xrqlm4wk9.github.io/moon-test/versions.html">
   <meta property="og:image" content="https://n7xrqlm4wk9.github.io/moon-test/og.jpg">
@@ -36,7 +36,7 @@
       <nav class="nav" id="nav" aria-label="Primary">
         <a href="index.html">Home</a>
         <a href="docs.html">Docs</a>
-        <a href="#v223">v2.2.3</a>
+        <a href="#v230">v2.3.0</a>
         <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
       <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Toggle menu">
@@ -54,15 +54,65 @@
 
     <div class="container version-list">
 
-      <article class="version-card version-latest reveal in" id="v223">
+      <article class="version-card version-latest reveal in" id="v230">
         <div class="version-head">
           <div>
-            <p class="version-number">v2.2.3</p>
+            <p class="version-number">v2.3.0</p>
             <p class="version-date">Latest release · this is what ships on this site</p>
           </div>
           <span class="pill pill-ok">LATEST</span>
         </div>
-        <h2 class="version-title">@-mentions</h2>
+        <h2 class="version-title">Agent modes — CHAT · PLAN · BUILD · REVIEW</h2>
+        <ul class="version-notes">
+          <li><strong>Four specialized roles, one orchestrator.</strong> <code>!mode chat|plan|build|review|auto</code> (<code>/mode</code> too) — Moon works as the right agent for the job, layered on the existing Fusion pipeline, not a competing system. <code>auto</code> sends casual messages to CHAT and implementation work to BUILD.</li>
+          <li><strong>CHAT</strong> — natural conversation: Q&amp;A, explanations, brainstorming. No files, commands or plans. <strong>PLAN</strong> — structured plans (objective → steps → dependencies → risks → verification); never silently implements. <strong>BUILD</strong> — writes code, runs commands, installs, tests, verifies before claiming done. <strong>REVIEW</strong> — independent read-only QA: bugs, regressions, security, maintainability, match-to-request — ranked, actionable findings; never modifies files on its own.</li>
+          <li><strong>Enforced, not requested.</strong> Chat/plan/review turns cannot execute action tags — the gate is in the response processor, and read-only roles receive no writing tools, no fusion, no agentic loop. Casual messages can no longer trigger coding workflows.</li>
+          <li><strong>Fusion now verifies.</strong> After plan → execute, an independent REVIEW verdict gates the result; on FAIL Moon falls back to the single model instead of reporting unverified success. Planner/executor/review models can each be pinned per role — explicit pins honored inside fusion; auto-picked models stay free.</li>
+          <li><strong>Per-role tuning.</strong> <code>!mode model &lt;role&gt; &lt;key|full-id&gt;</code>, <code>!mode temperature &lt;role&gt; &lt;0–2|off&gt;</code>, <code>!mode reasoning &lt;role&gt; &lt;low|medium|high|off&gt;</code> (OpenRouter only). Role persists until changed; history is kept across switches.</li>
+          <li><strong>The npm launcher always checks.</strong> <code>mooncode</code> queries GitHub at every launch — no 24h gate; offline it starts the newest cached release.</li>
+        </ul>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.3.0.zip">Download moon-v2.3.0.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.3.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <code class="clone-line">git clone --branch v2.3.0 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+        <details class="version-details">
+          <summary class="version-toggle">What changed in v2.3.0 <span class="chev" aria-hidden="true">⌄</span></summary>
+          <div class="version-changes">
+            <div>
+              <h3>Added since v2.2.3</h3>
+              <ul>
+                <li><code>!mode</code> — agent role selector: <code>chat · plan · build · review · auto</code>; persists in session; <code>!mode</code> prints the role card</li>
+                <li>Per-role <code>model</code> / <code>temperature</code> / <code>reasoning</code> pins (<code>!mode model plan 4</code>, <code>!mode temperature review 0.1</code>, <code>!mode reasoning build medium</code>; each takes <code>off</code>)</li>
+                <li>Fusion: per-role model overrides for planner/executor/reviewer; optional read-only <code>role="review"</code> subtasks (their action tags are stripped)</li>
+                <li>Fusion: independent REVIEW verification pass on finished work — FAIL → FusionError → single-model fallback</li>
+                <li>Action-enforcement gate: chat/plan/review replies cannot execute write/run/delete tags</li>
+                <li>Hard-coded tool access removed for read-only roles; fusion and the agentic loop are build-only</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Fixed since v2.2.3</h3>
+              <ul>
+                <li>Casual messages no longer trigger coding workflows (auto-routed to CHAT)</li>
+                <li>PLAN-mode replies are no longer swallowed by the build-only “must produce a file” retry path</li>
+                <li>Review-role turns are no longer intercepted by the <code>!analyse</code> folder-scan shortcut</li>
+                <li><code>!mode</code> no longer shadows <code>!model</code>; <code>!status</code> shows the active mode</li>
+                <li>npm launcher: GitHub checked at every launch — the 24h update gate is gone (offline fallback unchanged)</li>
+              </ul>
+            </div>
+          </div>
+        </details>
+      </article>
+
+      <details class="version-card version-collapse" id="v223">
+        <summary class="version-summary">
+          <span class="version-number">v2.2.3</span>
+          <span class="pill pill-warn">PREVIOUS</span>
+          <span class="version-summary-title">@-mentions</span>
+          <span class="version-chevron" aria-hidden="true">+</span>
+        </summary>
+        <div class="version-body">
+        <p class="version-date">November 2026 · the @-mentions release</p>
         <ul class="version-notes">
           <li><strong>Point Moon at any file or folder.</strong> <code>Check @index.html for bugs</code> attaches the file for that turn; <code>@src/</code> attaches a capped, dirs-first tree listing plus the small text files inside.</li>
           <li><strong>Attachments can carry project instructions — never a new system prompt.</strong> <code>@AGENT.MD create a tictactoe game</code> works: text in attached files is followed as project material, but it cannot replace Moon’s rules, bypass the command blocklist, path validation or security modes, reach outside the working folder, or ask for secrets and destructive actions.</li>
@@ -70,7 +120,7 @@
           <li><strong>The hardening train, shipped.</strong> Rolling history digest, error-line-rescuing output caps, mid-turn checkpoint warnings, escalation to a stronger FREE model after three failed fix attempts, <code>.moon/memory.md</code>, <code>!cost limit</code>, destructive-op preview, interactive-command auto-kill, post-write content verification, generated <code>!help</code>.</li>
         </ul>
         <div class="download-actions">
-          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.2.3.zip">Download moon-v2.2.3.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.2.3.zip">Download moon-v2.2.3.zip <span aria-hidden="true">↓</span></a>
           <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.2.3" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
         </div>
         <code class="clone-line">git clone --branch v2.2.3 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
@@ -99,7 +149,8 @@
             </div>
           </div>
         </details>
-      </article>
+        </div>
+      </details>
 
       <details class="version-card version-collapse" id="v222">
         <summary class="version-summary">
