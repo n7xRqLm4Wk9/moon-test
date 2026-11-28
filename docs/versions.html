@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="script.js" defer></script>
 </head>
-<body class="docs-page">
+<body class="docs-page versions-page">
   <div class="ambient" aria-hidden="true">
     <div class="ambient-grid"></div>
     <div class="ambient-glow"></div>
@@ -49,7 +49,7 @@
     <div class="container docs-hero">
       <p class="kicker reveal in"><span class="kicker-num">⇓</span>VERSIONS</p>
       <h1 class="docs-title">Every release,<br><span class="grad">one place.</span></h1>
-      <p class="lede">Two ways to stay current: grab any version below, or let Moon check GitHub itself — since v2.1.0 each launch does one cached check per day; v2.2.0 adds a fetch-on-demand launcher that runs Moon straight from the latest release.</p>
+      <p class="lede">Current release up top, everything older collapsed below — tap any release to see its notes, downloads and what changed.</p>
     </div>
 
     <div class="container version-list">
@@ -98,16 +98,16 @@
         </details>
       </article>
 
-      <article class="version-card reveal in" id="v221">
-        <div class="version-head">
-          <div>
-            <p class="version-number">v2.2.1</p>
-            <p class="version-date">November 2026 · the version-display release</p>
-          </div>
+      <details class="version-card version-collapse" id="v221">
+        <summary class="version-summary">
+          <span class="version-number">v2.2.1</span>
           <span class="pill pill-warn">PREVIOUS</span>
-        </div>
-        <h2 class="version-title">Shows its version</h2>
-        <ul class="version-notes">
+          <span class="version-summary-title">Shows its version</span>
+          <span class="version-chevron" aria-hidden="true">+</span>
+        </summary>
+        <div class="version-body">
+        <p class="version-date">November 2026 · the version-display release</p>
+<ul class="version-notes">
           <li><strong>The CLI now displays which Moon it is.</strong> Banner at launch (and in <code>moon doctor</code>) reads <code>Moon · AI Terminal IDE · v2.2.1</code> — install Moon any way you like, you’ll never guess again.</li>
           <li><strong>npm and Moon share one clock.</strong> <code>mooncode</code> on npm ships as <code>2.2.1</code> — the launcher fetches this tag at runtime, so npm <code>+0.0.1</code> per release from here on.</li>
           <li>No behavior changes to updates, receipts or security modes — drop-in over v2.2.0.</li>
@@ -136,18 +136,19 @@
             </div>
           </div>
         </details>
-      </article>
+              </div>
+      </details>
 
-      <article class="version-card reveal in" id="v220">
-        <div class="version-head">
-          <div>
-            <p class="version-number">v2.2.0</p>
-            <p class="version-date">November 2026 · the GitHub-launcher release</p>
-          </div>
+      <details class="version-card version-collapse" id="v220">
+        <summary class="version-summary">
+          <span class="version-number">v2.2.0</span>
           <span class="pill pill-warn">PREVIOUS</span>
-        </div>
-        <h2 class="version-title">Moon from GitHub — no source required</h2>
-        <ul class="version-notes">
+          <span class="version-summary-title">Moon from GitHub — no source required</span>
+          <span class="version-chevron" aria-hidden="true">+</span>
+        </summary>
+        <div class="version-body">
+        <p class="version-date">November 2026 · the GitHub-launcher release</p>
+<ul class="version-notes">
           <li><strong><code>launch.py</code> launcher.</strong> A ~9 KB script that fetches the latest release from GitHub at invocation and runs it — the app source never lives in your folder again. Use <code>alias moon='python3 $HOME/moon/launch.py'</code>.</li>
           <li><strong><code>MOON_HOME</code> state root.</strong> Your API key, sessions, change log, logs and workspace all live in one permanent folder (default <code>~/.moon</code>; point it at your old <code>~/moon</code> to reuse your saved key). Versioned runtimes cache separately under <code>.runtime/</code>.</li>
           <li><strong>Offline-safe.</strong> No network? The launcher falls back to the newest release already cached on disk. <code>MOON_TAG=v2.2.0</code> pins a version; <code>MOON_NO_UPDATE_CHECK=1</code> runs cache-only.</li>
@@ -181,18 +182,19 @@
             </div>
           </div>
         </details>
-      </article>
+              </div>
+      </details>
 
-      <article class="version-card reveal in" id="v210">
-        <div class="version-head">
-          <div>
-            <p class="version-number">v2.1.0</p>
-            <p class="version-date">November 2026 · the self-updating release</p>
-          </div>
+      <details class="version-card version-collapse" id="v210">
+        <summary class="version-summary">
+          <span class="version-number">v2.1.0</span>
           <span class="pill pill-warn">PREVIOUS</span>
-        </div>
-        <h2 class="version-title">The self-updating release</h2>
-        <ul class="version-notes">
+          <span class="version-summary-title">The self-updating release</span>
+          <span class="version-chevron" aria-hidden="true">+</span>
+        </summary>
+        <div class="version-body">
+        <p class="version-date">November 2026 · the self-updating release</p>
+<ul class="version-notes">
           <li><strong>Auto-update check.</strong> Every <code>moon</code> launch does one cached GitHub check (max once per 24h). If a newer release exists you’re asked — <code>[Y/n]</code> — and Moon overlays the new version while keeping your <code>api_key.env</code>, session DB and change log. <code>MOON_NO_UPDATE_CHECK=1</code> disables it.</li>
           <li><strong><code>moon update</code>.</strong> Force a fresh check any time; updates only ever happen with your yes.</li>
           <li><strong>One canonical page for releases.</strong> Every version, its downloads and its notes — in one place.</li>
@@ -226,18 +228,19 @@
             </div>
           </div>
         </details>
-      </article>
+              </div>
+      </details>
 
-      <article class="version-card reveal in" id="v200">
-        <div class="version-head">
-          <div>
-            <p class="version-number">v2.0.0</p>
-            <p class="version-date">November 2026 · the reliability release</p>
-          </div>
+      <details class="version-card version-collapse" id="v200">
+        <summary class="version-summary">
+          <span class="version-number">v2.0.0</span>
           <span class="pill pill-warn">PREVIOUS</span>
-        </div>
-        <h2 class="version-title">Observe → continue, verified receipts</h2>
-        <ul class="version-notes">
+          <span class="version-summary-title">Observe → continue, verified receipts</span>
+          <span class="version-chevron" aria-hidden="true">+</span>
+        </summary>
+        <div class="version-body">
+        <p class="version-date">November 2026 · the reliability release</p>
+<ul class="version-notes">
           <li>Text-mode observe→continue loop: command output feeds straight back to the model — no “continue” (up to 4 rounds per prompt).</li>
           <li>Saved files are re-opened from disk; receipts report actual line counts with <code>✓ verified on disk</code>.</li>
           <li>Plan-only replies are automatically re-asked once. Commands run inside the active working folder.</li>
@@ -271,7 +274,8 @@
             </div>
           </div>
         </details>
-      </article>
+              </div>
+      </details>
 
       <p class="download-footnote">Installing from source? <a href="docs.html#install">Per-platform install notes →</a> · Platforms: Termux &amp; Linux <span class="ok-text">Supported</span> · macOS <span class="warn-text">Untested</span> · Windows via WSL · A-Shell <span class="warn-text">Experimental</span></p>
     </div>
