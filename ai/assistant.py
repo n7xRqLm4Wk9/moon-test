@@ -740,6 +740,7 @@ class Assistant:
         self.tracker.set_model(get_active_model())
         self.session  = SessionStore()
         self.fusion   = Fusion()
+        self.fusion.workspace = self.workspace
         self.browser  = ModelBrowser(self.session)
         self.mode = normalize_mode(self.session.get_setting("mode", "auto"))
         # Resolved per turn (see _resolve_turn_role); seeded from the

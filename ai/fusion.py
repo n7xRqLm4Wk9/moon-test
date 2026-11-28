@@ -27,10 +27,13 @@ operations and <subtask cmd="..."> for shell operations (e.g. pip install,
 npm init), so the executor can handle mixed plans.
 """
 from __future__ import annotations
+import os
 import re
 from ai.openrouter_client import call_openrouter
 from ai.router import MODELS, find_free_models, call_resilient, get_active_model
 from core.sanitize import sanitize_file_content, untrusted_block, cap_output
+from core.consistency import check_files, splice_writes
+from core.reply_parser import parse_writes
 from ai.roles import ROLES, role_addendum
 
 # Ordered fallback chain of free, agentic-coding-capable models for the
@@ -95,6 +98,9 @@ class Fusion:
         self.review_override: str | None = None
         self.last_plan_raw = ""    # kept for !fusion status / debugging
         self.current_plan: list[dict] = []  # current plan for !fusion status
+        # Workspace root — lets the consistency check see files from earlier
+        # runs. Set by Assistant; None means "this run's writes only".
+        self.workspace: str | None = None
 
     def set_role_overrides(self, plan: str | None = None,
                            build: str | None = None,
@@ -294,9 +300,27 @@ class Fusion:
 
         scope_note = f"You may only touch files inside '{scope}/'.\n" if scope else ""
         outputs = []
+        written_by_run: list[tuple[str, str]] = []  # (path, content), this run only
         for i, task in enumerate(subtasks, 1):
             if on_subtask_start:
                 on_subtask_start(i, len(subtasks), task)
+
+            # Shared contract — later subtasks (and the review subtask) see
+            # exactly what earlier subtasks wrote, so they reference the same
+            # paths, ids and class names instead of inventing their own.
+            contract = ""
+            if written_by_run:
+                lines = ["FILES ALREADY WRITTEN THIS RUN — treat these as "
+                         "ground truth and reference them exactly:"]
+                budget = 4000
+                for path, content in written_by_run:
+                    if budget <= 0:
+                        break
+                    snippet = content[:1500]
+                    lines.append(f"--- {path} ---\n{snippet}"
+                                 + ("\n…[truncated]" if len(content) > 1500 else ""))
+                    budget -= len(snippet)
+                contract = "\n".join(lines) + "\n\n"
 
             if task.get("role") == "review":
                 system = (
@@ -321,11 +345,11 @@ class Fusion:
                 )
 
             if "file" in task:
-                user = f"Subtask: {task['goal']}\nTarget file: {task['file']}"
+                user = f"{contract}Subtask: {task['goal']}\nTarget file: {task['file']}"
             elif "cmd" in task:
-                user = f"Subtask: {task['goal']}\nRun this command: {task['cmd']}\nOutput the command inside <run_cmd> tags."
+                user = f"{contract}Subtask: {task['goal']}\nRun this command: {task['cmd']}\nOutput the command inside <run_cmd> tags."
             else:
-                user = f"Subtask: {task.get('goal', '')}"
+                user = f"{contract}Subtask: {task.get('goal', '')}"
 
             if context:
                 ctx = cap_output(sanitize_file_content(context), 6000)
@@ -342,6 +366,14 @@ class Fusion:
                     model_id = get_active_model()  # use the working one for the rest of this run
                 if task.get("role") == "review":
                     raw = _ACTION_TAG_RE.sub("", raw)  # findings only, never actions
+                else:
+                    try:
+                        specs, _, _ = parse_writes(raw)
+                        for w in specs:
+                            if w.complete:
+                                written_by_run.append((w.path, w.content))
+                    except Exception:
+                        pass  # contract is best-effort, never fatal
                 outputs.append(raw)
             except Exception as e:
                 # One subtask failing shouldn't discard the others
@@ -356,14 +388,103 @@ class Fusion:
                 f"all {failed} subtask(s) failed — falling back to single model")
         return "\n\n".join(outputs)
 
+    # ── Cross-file consistency (static check + targeted repair) ───────────────
+    def _consistency_exists(self, scope: str):
+        """callable(relpath) -> bool for `exists`, or None if no workspace."""
+        if not self.workspace:
+            return None
+        root = os.path.join(self.workspace, scope) if scope else self.workspace
+        root = os.path.normpath(root)
+
+        def exists(relpath: str) -> bool:
+            try:
+                full = os.path.normpath(os.path.join(root, relpath))
+                return (os.path.commonpath((root, full)) == root
+                        and os.path.isfile(full))
+            except (ValueError, OSError):
+                return False
+        return exists
+
+    @staticmethod
+    def _files_from_reply(reply: str) -> dict:
+        try:
+            specs, _, _ = parse_writes(reply)
+        except Exception:
+            return {}
+        return {w.path: w.content for w in specs if w.complete}
+
+    def _repair_consistency(self, combined: str, user_input: str, scope: str,
+                            on_repair=None):
+        """Static cross-file consistency check + one targeted repair pass.
+
+        Returns (possibly-repaired combined output, remaining issues).
+        Network problems never raise — unrepaired issues gate the REVIEW
+        verdict instead."""
+        exists = self._consistency_exists(scope)
+        files = self._files_from_reply(combined)
+        if not files:
+            return combined, []
+        issues = check_files(files, exists=exists)
+        if not issues:
+            return combined, []
+
+        model = self.build_override or _model_id_for_key(self.executor_key)
+        if not model:
+            return combined, issues
+        if not self.build_override and not _is_free_model(model):
+            return combined, issues
+
+        involved = sorted({i["file"] for i in issues if i["file"] in files}
+                          | {i["ref"] for i in issues
+                             if i["ref"] in files})
+        contents = "\n\n".join(
+            f"--- {f} ---\n{files[f][:4000]}" for f in involved) or "(none)"
+        issue_lines = "\n".join(f"- {i['detail']}" for i in issues)
+        system = (
+            "You are Moon's BUILD agent fixing CROSS-FILE INCONSISTENCIES in "
+            "a small web project. Fix EVERY listed issue.\n"
+            "Output ONLY complete corrected <write_file> blocks for the files "
+            "you change — no prose, no explanations, no other tags."
+        )
+        user = (
+            f"The user asked: {user_input}\n\n"
+            f"Files written: {', '.join(sorted(files))}\n\n"
+            f"Static cross-file check found:\n{issue_lines}\n\n"
+            f"Contents of the files involved:\n{contents}\n\n"
+            "Fix every inconsistency. Reference files/ids/classes exactly as "
+            "they actually exist. Output complete files only."
+        )
+        if on_repair:
+            on_repair(issues)
+        try:
+            msgs = [{"role": "system", "content": system},
+                    {"role": "user", "content": user}]
+            raw, _note = call_resilient(msgs, model, max_tokens=8000,
+                                        temperature=0.2, retries=1)
+            repaired = self._files_from_reply(raw)
+            if not repaired:
+                return combined, issues
+            combined = splice_writes(combined, repaired)
+            return combined, check_files(self._files_from_reply(combined),
+                                         exists=exists)
+        except Exception:
+            return combined, issues
+
     # ── Verification (the orchestrator double-checks its own work) ─────────────
-    def _verify(self, user_input: str, subtasks: list[dict], combined: str):
+    def _verify(self, user_input: str, subtasks: list[dict], combined: str,
+                consistency_issues=None):
         """Independent REVIEW-role verdict on the finished work.
 
         Returns (ok, why). ok=False means the work failed review and the
         caller (FusionError path) falls back to a single model rather than
-        report unverified success. Infrastructure problems never block:
-        any error/unparsable verdict passes with a note."""
+        report unverified success. Remaining cross-file consistency issues
+        fail the verdict deterministically — no model call can overrule
+        static evidence. Infrastructure problems never block: any
+        error/unparsable verdict passes with a note."""
+        if consistency_issues:
+            why = "cross-file inconsistency: " + "; ".join(
+                i["detail"] for i in consistency_issues[:3])
+            return False, why
         model = (self.review_override or self.plan_override
                  or _model_id_for_key(self.planner_key))
         if not model:
@@ -403,7 +524,8 @@ class Fusion:
 
     # ── Top-level entry point ────────────────────────────────────────────────────
     def run(self, user_input: str, context: str, scope: str = "",
-           on_plan=None, on_subtask_start=None, on_review=None) -> str:
+           on_plan=None, on_subtask_start=None, on_review=None,
+           on_repair=None) -> str:
         """
         Full planner -> executor pipeline. Returns combined tag-grammar
         output ready for Assistant._process(), or raises FusionError if
@@ -416,7 +538,10 @@ class Fusion:
         if on_plan:
             on_plan(subtasks)
         combined = self.execute(subtasks, context, scope, on_subtask_start)
-        ok, why = self._verify(user_input, subtasks, combined)
+        combined, consistency_issues = self._repair_consistency(
+            combined, user_input, scope, on_repair=on_repair)
+        ok, why = self._verify(user_input, subtasks, combined,
+                               consistency_issues=consistency_issues)
         if on_review:
             on_review(ok, why)
         if not ok:
