@@ -33,6 +33,7 @@ from ai.openrouter_client import call_openrouter
 from ai.router import MODELS, find_free_models, call_resilient, get_active_model
 from core.sanitize import sanitize_file_content, untrusted_block, cap_output
 from core.consistency import check_files, splice_writes
+from core.verify import check_syntax
 from core.reply_parser import parse_writes
 from ai.roles import ROLES, role_addendum
 
@@ -472,7 +473,7 @@ class Fusion:
 
     # ── Verification (the orchestrator double-checks its own work) ─────────────
     def _verify(self, user_input: str, subtasks: list[dict], combined: str,
-                consistency_issues=None):
+                consistency_issues=None, scope: str = ""):
         """Independent REVIEW-role verdict on the finished work.
 
         Returns (ok, why). ok=False means the work failed review and the
@@ -481,10 +482,20 @@ class Fusion:
         fail the verdict deterministically — no model call can overrule
         static evidence. Infrastructure problems never block: any
         error/unparsable verdict passes with a note."""
+        failed = []
+        files = self._files_from_reply(combined)
+        for path, content in sorted(files.items()):
+            chk = check_syntax(path, content)
+            if chk["status"] == "fail":
+                failed.append(f"{chk['name']}: {chk['detail']}")
+        if consistency_issues is None:
+            consistency_issues = check_files(files, exists=self._consistency_exists(scope)) if files else []
         if consistency_issues:
-            why = "cross-file inconsistency: " + "; ".join(
-                i["detail"] for i in consistency_issues[:3])
-            return False, why
+            failed.append("cross-file inconsistency: " + "; ".join(
+                i["detail"] for i in consistency_issues[:3]))
+        if failed:
+            # Static evidence first — no model call can overrule it.
+            return False, "fixed-tool verification FAIL — " + " | ".join(failed[:3])
         model = (self.review_override or self.plan_override
                  or _model_id_for_key(self.planner_key))
         if not model:
@@ -541,7 +552,8 @@ class Fusion:
         combined, consistency_issues = self._repair_consistency(
             combined, user_input, scope, on_repair=on_repair)
         ok, why = self._verify(user_input, subtasks, combined,
-                               consistency_issues=consistency_issues)
+                               consistency_issues=consistency_issues,
+                               scope=scope)
         if on_review:
             on_review(ok, why)
         if not ok:

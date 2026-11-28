@@ -20,6 +20,7 @@ from core.file_manager import FileManager
 from core.project_scanner import ProjectScanner
 from core.context_engine import ContextEngine
 from core.git_context import get_git_context, is_git_repo
+from core.verify import verify_run, format_report
 from core.test_runner import (run_tests, format_test_result, run_specific_test,
                               tests_ran_and_passed)
 from core.cost_tracker import CostTracker
@@ -1167,6 +1168,27 @@ class Assistant:
         if n > 0: status(f"indexed {n} files")
 
     # ── Syntax check helper ──────────────────────────────────────────────────────
+    def _read_written_for_verify(self, paths: list) -> dict:
+        """Read this turn's written files from disk for the fixed-tools gate.
+
+        Read-only, bounded to 20 files / 2 MB each. Paths Moon just wrote
+        itself — already validated by the write path.
+        """
+        written = {}
+        for path in list(paths)[:20]:
+            candidates = ([path] if os.path.isabs(path) else
+                          [os.path.join(self.root, path),
+                           os.path.join(self.workspace, path)])
+            for full in candidates:
+                try:
+                    if os.path.isfile(full) and os.path.getsize(full) <= 2_000_000:
+                        with open(full, "r", errors="replace") as f:
+                            written[path] = f.read()
+                        break
+                except OSError:
+                    continue
+        return written
+
     def _syntax_check(self, full_path: str) -> tuple[bool, str]:
         """Quick syntax check for Python (py_compile) and JS/TS (node --check).
         Returns (ok, error_message). (True, "") if no errors."""
@@ -1482,7 +1504,23 @@ class Assistant:
             if tests_ran_and_passed(result):
                 return f"{GRN}  ✓ all tests passed{RST}"
 
+        review_evidence = None
+        if self._active_role == "review":
+            # REVIEW must rest on fixed internal tools, not model vibes.
+            # The evidence enters the prompt as ground truth; Moon appends
+            # its own verdict trailer after the reply.
+            review_evidence = verify_run(root=self.root, written=None,
+                                         scope=self.scope,
+                                         run_project_tests=True)
         msgs = self._build_messages(user_input, context, intent, extra, attachments, self._active_role)
+        if review_evidence is not None:
+            ev_lines = format_report(review_evidence) or "– no checks applicable"
+            msgs.append({"role": "system", "content": untrusted_block(
+                "Moon's fixed internal tools report:\n" + ev_lines
+                + "\n\nGround truth rules: this evidence comes from real tool "
+                "runs, not from you. If any line is marked ✗, your verdict "
+                "must be FAIL and you must say which tool failed and why.",
+                "FIXED TOOL EVIDENCE")})
 
         used_fusion = False
         if self.fusion.enabled and intent in ("generate", "patch") and self._active_role == "build":
@@ -1578,15 +1616,44 @@ class Assistant:
         # ── Agentic loop vs single-pass ──────────────────────────────────────────
         if self.config.agentic and intent in ("generate", "patch", "test", "debug") \
                 and self._active_role == "build":
+            self._last_build_writes = []
             result = self._agentic_loop(raw, msgs, intent)
         else:
-            result, _ = self._process(raw, receipt=intent in ("generate", "patch"))
+            result, wrote = self._process(raw, receipt=intent in ("generate", "patch"))
+            self._last_build_writes = [p for p, _lines in wrote]
             if intent in ("generate","patch","test","debug"):
                 result = self._tool_loop(result)
 
+        # ── Fixed internal verification of what this turn wrote ──────────────
+        verify_paths = list(getattr(self, "_last_build_writes", None) or [])
+        build_verified = None
+        if (self._active_role == "build" and intent in ("generate", "patch")
+                and verify_paths):
+            written = self._read_written_for_verify(verify_paths)
+            if written:
+                report = verify_run(root=self.root, written=written,
+                                    scope=self.scope,
+                                    run_project_tests=True)
+                build_verified = report
+                if not report["ok"]:
+                    result = ((result or "") + "\n" + RED
+                              + "  ✗ VERIFICATION FAILED — the fixed checks "
+                                "below did not pass; this work is not done:\n"
+                              + format_report(report) + RST)
+        self._last_build_writes = []
+
+        if review_evidence is not None:
+            ev_lines = format_report(review_evidence) or "– no checks applicable"
+            trailer = "\n" + DIM + "── fixed tools (Moon, deterministic) ──\n" + ev_lines
+            if not review_evidence["ok"]:
+                trailer += ("\n" + RED + "✗ VERIFICATION FAILED — do not treat "
+                            "this review as approving the work." + RST)
+            trailer += RST
+            result = (result or "") + trailer
+
         if observe_lines:
             result = "\n".join(observe_lines + ([result] if result else []))
-        if result: status("Done")
+        if result: status("Done") if build_verified is None or build_verified["ok"] else status("Failed")
         return result
 
     # ── Native tool calling ──────────────────────────────────────────────────────
@@ -2277,6 +2344,10 @@ class Assistant:
 
             result, files_written = self._process(
                 raw, receipt=intent in ("generate", "patch"))
+            if files_written:
+                paths = getattr(self, "_last_build_writes", None)
+                if paths is not None:
+                    paths.extend(p for p, _lines in files_written)
             if result:
                 all_output.append(result)
 
