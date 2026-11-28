@@ -83,20 +83,21 @@ class ResolveTag(unittest.TestCase):
                 f.write("print('hi')\n")
         return d
 
-    def test_fresh_cache_avoids_network(self):
+    def test_fresh_cache_still_checks_network(self):
+        # No waiting period: even a 24h-fresh cache does not gate the
+        # launch-time check — a just-published release is picked up now.
         self.make_cached("v2.2.0")
         launch.write_cache(launch.cache_path(self.home), "v2.2.0")
-        with mock.patch.object(launch, "fetch_latest_tag",
-                               side_effect=AssertionError("network called")):
+        with mock.patch.object(launch, "fetch_latest_tag", return_value="v9.9.9"):
             tag, source = launch.resolve_tag(self.home, self.root)
-        self.assertEqual((tag, source), ("v2.2.0", "cache"))
+        self.assertEqual((tag, source), ("v9.9.9", "network"))
 
-    def test_stale_cache_hits_network(self):
+    def test_network_check_refreshes_shared_cache(self):
         self.make_cached("v2.2.0")
         p = launch.cache_path(self.home)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w") as f:
-            json.dump({"tag": "v2.2.0", "checked_at": time.time() - 90000}, f)
+            json.dump({"latest": "v2.1.0", "checked_at": time.time() - 90000}, f)
         with mock.patch.object(launch, "fetch_latest_tag", return_value="v9.9.9"):
             tag, source = launch.resolve_tag(self.home, self.root)
         self.assertEqual((tag, source), ("v9.9.9", "network"))

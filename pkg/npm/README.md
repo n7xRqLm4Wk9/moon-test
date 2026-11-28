@@ -25,5 +25,7 @@ Moon release at run time, so the package only needs re-publishing if
 the repo root whenever it does, bump `"version"` by one patch, publish.
 
 History: `mooncode@2.2.3` was re-cut against Moon v2.2.3 by maintainer
-decision — the launcher is byte-identical to `mooncode@2.2.2`; only the
-package version moved.
+decision. Unlike 2.2.2 it carries a real launcher change: every launch now
+checks GitHub for a newer release and updates automatically — the old
+24h “wait for the window” gate is gone. Fail-soft offline behavior is
+unchanged (newest cached release starts).

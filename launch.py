@@ -6,7 +6,7 @@ All of your stuff lives in one permanent folder:
     $MOON_HOME            (default: ~/.moon)
     ├── config/api_key.env   your OpenRouter key, saved by `moon setup`
     ├── config/session.db    sessions, security mode, setup flag
-    ├── config/update_check.json   24h release-check cache
+    ├── config/update_check.json   release-check cache (shared schema)
     └── logs/                  change log + raw replies
 
 The Moon *code* is not carried around — it's fetched from GitHub once
@@ -19,8 +19,9 @@ So `moon` always starts the latest release, every edit lands without
 you touching anything, and your key/history survive because they were
 never inside the code tree.
 
-Offline: falls back to the newest release already cached on disk; only
-fails if you've never fetched one.
+Every launch checks GitHub for the latest release and updates if one is
+available — no waiting period. Fail-soft: offline, you get the newest
+release already cached on disk; only fails if you've never fetched one.
 
 Escape hatches:
     MOON_TAG=v2.2.0              pin a specific release
@@ -43,7 +44,6 @@ REPO = "n7xRqLm4Wk9/moon-test"
 RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ZIP_URL = f"https://codeload.github.com/{REPO}/zip/refs/tags/{{tag}}"
 UA = "moon-launcher"
-CHECK_INTERVAL = 24 * 3600
 KEEP_RUNTIMES = 2
 
 _DIM = "\033[90m"
@@ -76,7 +76,7 @@ def _log(msg: str) -> None:
 
 
 def read_cache(path: str):
-    """(tag, checked_at) from the shared 24h check cache, or None.
+    """(tag, checked_at) from the shared release-check cache, or None.
 
     Understands both the launcher's {tag, checked_at} shape and the
     in-app updater's {latest, checked_at} one, so a classic install
@@ -227,15 +227,13 @@ def resolve_tag(home: str, root: str):
     if pin:
         return (pin, "pin") if valid_tag(pin) else (None, f"MOON_TAG={pin!r} is not a vX.Y.Z tag")
 
-    cache = read_cache(cache_path(home))
     if os.environ.get("MOON_NO_UPDATE_CHECK") == "1":
         tag, _ = newest_cached(root)
         return (tag, "cache") if tag else (None, "MOON_NO_UPDATE_CHECK=1 and no cached release — connect once to GitHub")
 
-    fresh = cache and (time.time() - cache[1]) < CHECK_INTERVAL
-    if fresh and os.path.isfile(os.path.join(root, cache[0], "main.py")):
-        return cache[0], "cache"
-
+    # Check GitHub at EVERY launch — a release published minutes ago is
+    # picked up on this run. Fail-soft: if GitHub is unreachable, start
+    # the newest cached release instead of dying.
     try:
         tag = fetch_latest_tag()
         write_cache(cache_path(home), tag)
