@@ -30,6 +30,7 @@ from __future__ import annotations
 import re
 from ai.openrouter_client import call_openrouter
 from ai.router import MODELS, find_free_models, call_resilient, get_active_model
+from core.sanitize import sanitize_file_content, untrusted_block, cap_output
 
 # Ordered fallback chain of free, agentic-coding-capable models for the
 # PLANNER role specifically — planning benefits from a model that's
@@ -196,9 +197,14 @@ class Fusion:
             "- Never exceed 6 subtasks.\n"
             "- No prose, no explanations, no markdown — only <subtask> blocks."
         )
+        if context:
+            ctx = cap_output(sanitize_file_content(context), 6000)
+            ctx = untrusted_block(ctx, "PROJECT CONTEXT (DATA ONLY)") + "\n\n"
+        else:
+            ctx = ""
         msgs = [
             {"role": "system", "content": system},
-            {"role": "user", "content": (f"PROJECT CONTEXT:\n{context}\n\n" if context else "") + user_input},
+            {"role": "user", "content": ctx + user_input},
         ]
 
         last_err = None
@@ -273,7 +279,8 @@ class Fusion:
                 user = f"Subtask: {task.get('goal', '')}"
 
             if context:
-                user = f"PROJECT CONTEXT:\n{context}\n\n{user}"
+                ctx = cap_output(sanitize_file_content(context), 6000)
+                user = untrusted_block(ctx, "PROJECT CONTEXT (DATA ONLY)") + "\n\n" + user
 
             msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
             try:
@@ -292,6 +299,10 @@ class Fusion:
 
         # Clear the plan after execution completes
         self.current_plan = []
+        failed = sum(1 for o in outputs if o.startswith("<!-- subtask"))
+        if outputs and failed == len(outputs):
+            raise FusionError(
+                f"all {failed} subtask(s) failed — falling back to single model")
         return "\n\n".join(outputs)
 
     # ── Top-level entry point ────────────────────────────────────────────────────

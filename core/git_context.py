@@ -8,7 +8,8 @@ import os, subprocess
 def _run(cmd: str, cwd: str) -> str:
     try:
         r = subprocess.run(cmd, shell=True, capture_output=True,
-                           text=True, timeout=5, cwd=cwd)
+                           text=True, timeout=5, cwd=cwd,
+                           stdin=subprocess.DEVNULL)
         return r.stdout.strip()
     except Exception:
         return ""

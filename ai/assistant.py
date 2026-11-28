@@ -20,7 +20,7 @@ from core.git_context import get_git_context, is_git_repo
 from core.test_runner import (run_tests, format_test_result, run_specific_test,
                               tests_ran_and_passed)
 from core.cost_tracker import CostTracker
-from core.analyser import lint_file, find_logs, tail_log, fmt_lint, RUNNERS, cmd_timeout, PROJECT_BUILD_FILES
+from core.analyser import lint_file, find_logs, tail_log, fmt_lint, RUNNERS, cmd_timeout, interactive_timeout, INTERACTIVE_TIMEOUT, PROJECT_BUILD_FILES
 from core.web_fetch import build_url_context, extract_urls
 from core.session_store import SessionStore
 import core.checkpoint as checkpoint
@@ -611,15 +611,6 @@ class UndoManager:
         return f"{DIM}  nothing to restore{RST}"
 
 
-HELP_ESSENTIALS = (
-    ("!help all", "show every command"),
-    ("!status", "model, security, folder, cost"),
-    ("!folder [name|/]", "focus a subfolder, / = whole project"),
-    ("!test [target]", "run tests (or one test)"),
-    ("!changes [n]", "recent changes from the log folder"),
-    ("!undo", "revert the last AI changes"),
-)
-
 HELP_EXAMPLES = (
     "add a function to utils.py that validates email addresses",
     "fix the failing tests",
@@ -648,6 +639,7 @@ def _help_groups():
             ("!mkdir <dir>", "create a directory"),
             ("!delete <file>", "delete with confirmation"),
             ("!instructions", "project rules in MOON.md"),
+            ("!memory [edit|clear]", "durable project notes (.moon/memory.md)"),
             ("!log [file]", "tail a log file"),
         ]),
         ("MODEL & MODE", [
@@ -662,7 +654,7 @@ def _help_groups():
             ("!websearch true/false", "let the model search (costs credits)"),
             ("!tools auto|on|off", "native tools vs tag mode"),
             ("!subagents on|off", "parallel helper reports (max 3)"),
-            ("!cost", "token estimate and cost"),
+            ("!cost [limit <usd|off>]", "token estimate, cost, soft spend limit"),
             ("!git", "branch, status, diff"),
         ]),
         ("HOUSEKEEPING", [
@@ -671,6 +663,22 @@ def _help_groups():
             ("exit", "quit Moon"),
         ]),
     ]
+
+
+def _help_essentials() -> list:
+    """Derived from _help_groups() so the short list can never drift from
+    the full one — each essential is guaranteed to be a real command with
+    the documented description, and a test pins that."""
+    rows = {}
+    for _group, items in _help_groups():
+        for cmd, desc in items:
+            rows.setdefault(cmd.split()[0], (cmd, desc))
+    wanted = ["!help", "!status", "!folder", "!test", "!changes", "!undo"]
+    picked = [rows[k] for k in wanted if k in rows]
+    return [("!help all", "show every command")] + picked
+
+
+HELP_ESSENTIALS = _help_essentials()
 
 
 def _known_commands() -> list[str]:
@@ -735,6 +743,7 @@ class Assistant:
         if self.config.tools_mode not in ("auto", "on", "off"):
             self.config.tools_mode = "auto"
         self._tools_unsupported: set[str] = set()  # per session, not persisted
+        self._cost_limit_crossed: bool = False  # soft-guard: warn once per session
         self._last_reply_meta: dict = {}
         if mode == "high":
             self.config.autorun = False
@@ -791,16 +800,88 @@ class Assistant:
             return f"{RED}  ✗ could not read {path}: {e}{RST}"
         return f"── {resolved} ({len(content.splitlines())} lines) ──\n{content}"
 
+    def _cost_limit(self):
+        """Per-session soft spend limit in USD, or None. Never blocks calls."""
+        raw = self.session.get_setting("cost_limit")
+        if raw in (None, "", "off"):
+            return None
+        try:
+            value = float(raw)
+            return value if value > 0 else None
+        except (TypeError, ValueError):
+            return None
+
+    def _cost_limit_cmd(self, args: list) -> str:
+        """!cost limit            — show the soft spend limit
+           !cost limit 0.50       — set it (USD per session)
+           !cost limit off        — clear it"""
+        if not args:
+            limit = self._cost_limit()
+            if limit is None:
+                return (f"{DIM}  no cost limit — {WB}!cost limit 0.50{RST}"
+                        f"{DIM} to set one (soft cap: warns once, never blocks){RST}")
+            return (f"  cost limit: {WB}${limit:.2f}{RST} {DIM}per session · "
+                    f"spent ~${self.tracker.total_cost:.4f} · !cost limit off to clear{RST}")
+        arg = str(args[0]).lower().lstrip("$")
+        if arg in ("off", "none", "clear"):
+            self.session.set_setting("cost_limit", "off")
+            self._cost_limit_crossed = False
+            return f"{GRN}  ✓ cost limit cleared{RST}"
+        try:
+            limit = float(arg)
+        except ValueError:
+            return f"{YL}  usage: !cost limit <usd|off>  (e.g. !cost limit 0.50){RST}"
+        if limit <= 0:
+            return f"{YL}  limit must be positive — or use !cost limit off{RST}"
+        self.session.set_setting("cost_limit", limit)
+        if self.tracker.total_cost < limit:
+            self._cost_limit_crossed = False   # re-arm when the bar moves up
+        return (f"{GRN}  ✓ cost limit set to ${limit:.2f}{RST} "
+                f"{DIM}— soft cap: warned once past it, nothing is blocked{RST}")
+
+    def _maybe_cost_warning(self) -> None:
+        limit = self._cost_limit()
+        if limit is None or self._cost_limit_crossed:
+            return
+        if self.tracker.total_cost > limit:
+            self._cost_limit_crossed = True
+            print(f"{YL}  ⚠ session spend ~${self.tracker.total_cost:.4f} passed your soft "
+                  f"limit of ${limit:.2f}{RST}")
+            print(f"{DIM}    nothing is blocked — !cost for details, "
+                  f"!cost limit off to silence{RST}")
+
     def _log_change(self, kind: str, summary: str, details: str = "") -> None:
         """Record an activity in Moon's central logs/ folder."""
         self.change_logger.log(kind, summary, details, workspace=self.workspace)
 
     # ── Custom instructions (MOON.md) ────────────────────────────────────────────
     MOON_MD_NAME = "MOON.md"
+    MEMORY_REL  = os.path.join(".moon", "memory.md")
+    MEMORY_CAP  = 3000
 
     @property
     def moon_md_path(self) -> str:
         return os.path.join(self.workspace, self.MOON_MD_NAME)
+
+    def memory_path(self) -> str:
+        return os.path.join(self.workspace, self.MEMORY_REL)
+
+    def load_memory(self) -> str:
+        """Read .moon/memory.md — the project's durable notes (decisions,
+        gotchas, conventions learned about this codebase). Re-read on every
+        call like MOON.md; capped so an overgrown file can't crowd out the
+        rest of the prompt."""
+        safe, resolved = self._validated_path(self.memory_path(), scope=False)
+        if not safe:
+            return ""
+        try:
+            with open(resolved, "r", encoding="utf-8") as f:
+                content = f.read()
+        except Exception:
+            return ""
+        if len(content) > self.MEMORY_CAP:
+            content = content[:self.MEMORY_CAP] + "\n…[memory truncated — keep .moon/memory.md under 3,000 chars]"
+        return content
 
     def load_custom_instructions(self) -> str:
         """Read MOON.md from the workspace root, if present. Re-read on
@@ -841,7 +922,12 @@ class Assistant:
         auto-detected project facts first, then the person's own MOON.md,
         so their explicit preferences visually follow (and can override)
         anything auto-detected."""
-        parts = [p for p in (self._build_tool_note(), self.load_custom_instructions().strip()) if p]
+        parts = [p for p in (self._build_tool_note(),
+                             self.load_custom_instructions().strip()) if p]
+        memory = self.load_memory().strip()
+        if memory:
+            parts.append("Project memory (.moon/memory.md — facts learned about this "
+                         "codebase, already verified once and cheap to trust):\n" + memory)
         return "\n\n".join(parts)
 
     def _instructions_cmd(self, args: list[str]) -> str:
@@ -898,6 +984,71 @@ class Assistant:
                 + "\n".join(f"{ACCENT}  │{RST}  {WB}{line}{RST}" for line in content.splitlines())
                 + f"\n{ACCENT}  └{'─'*48}┘{RST}\n"
                 + f"{DIM}  !instructions edit  to change{RST}")
+
+    def _memory_cmd(self, args: list[str]) -> str:
+        """!memory              — show .moon/memory.md (or say none exists)
+           !memory edit         — open $EDITOR on it (creates it first)
+           !memory clear        — delete it
+
+        .moon/memory.md holds durable, verified facts about this codebase —
+        unlike MOON.md (your rules), it's written by the project/you for
+        future sessions: decisions, gotchas, conventions. Applied every turn.
+        """
+        sub = (args[0].lower() if args else "")
+        safe, mem_path = self._validated_path(self.memory_path(), scope=False)
+        if not safe:
+            return f"{RED}  ✗ blocked path: {self.MEMORY_REL}{RST}"
+
+        if sub == "clear":
+            try:
+                os.remove(mem_path)
+                return f"{GRN}  ✓ {self.MEMORY_REL} removed{RST}"
+            except FileNotFoundError:
+                return f"{DIM}  no {self.MEMORY_REL} to remove{RST}"
+            except Exception as e:
+                return f"{RED}  ✗ {e}{RST}"
+
+        if sub == "edit":
+            try:
+                os.makedirs(os.path.dirname(mem_path), exist_ok=True)
+            except Exception as e:
+                return f"{RED}  ✗ could not create .moon/ : {e}{RST}"
+            if not os.path.exists(mem_path):
+                template = (
+                    "# Project memory for Moon\n\n"
+                    "Durable facts about this codebase — Moon reads this file every\n"
+                    "turn. Keep it short and factual; delete anything that stops\n"
+                    "being true.\n\n"
+                    "Examples:\n"
+                    "- Deploys go through `make release`, never by hand\n"
+                    "- core/api.py is generated — don't edit it directly\n"
+                    "- Tests must pass on Python 3.8\n"
+                )
+                try:
+                    with open(mem_path, "w", encoding="utf-8") as f:
+                        f.write(template)
+                except Exception as e:
+                    return f"{RED}  ✗ could not create {self.MEMORY_REL}: {e}{RST}"
+            editor = os.environ.get("EDITOR", "nano")
+            try:
+                subprocess.run([editor, mem_path])
+            except FileNotFoundError:
+                return (f"{RED}  ✗ editor '{editor}' not found{RST}\n"
+                        f"{DIM}  set $EDITOR, or edit {self.MEMORY_REL} directly{RST}")
+            except Exception as e:
+                return f"{RED}  ✗ {e}{RST}"
+            content = self.load_memory()
+            return (f"{GRN}  ✓ saved{RST} {DIM}({len(content)} chars) "
+                    f"— applied starting with your next message{RST}")
+
+        content = self.load_memory()
+        if not content.strip():
+            return (f"{DIM}  no project memory yet — {WB}!memory edit{RST}"
+                    f"{DIM} to create {self.MEMORY_REL}{RST}")
+        return (f"{ACCENT}  ┌─ .moon/memory.md {'─'*28}┐{RST}\n"
+                + "\n".join(f"{ACCENT}  │{RST}  {WB}{line}{RST}" for line in content.splitlines())
+                + f"\n{ACCENT}  └{'─'*48}┘{RST}\n"
+                + f"{DIM}  !memory edit  to change{RST}")
 
     def set_scope(self, path: str) -> tuple[bool, str]:
         path = (path or "").strip()
@@ -994,7 +1145,8 @@ class Assistant:
                 return True, ""
             elif ext in (".js", ".ts", ".jsx", ".tsx", ".mjs"):
                 r = subprocess.run(f"node --check \"{full_path}\"", shell=True,
-                                   capture_output=True, text=True, timeout=10)
+                                   capture_output=True, text=True, timeout=10,
+                                   stdin=subprocess.DEVNULL)
                 if r.returncode != 0:
                     return False, (r.stderr or r.stdout).strip()
                 return True, ""
@@ -1022,7 +1174,9 @@ class Assistant:
             if cmds:
                 print(f"{DIM}    commands run: {'; '.join(cmds[:3])}{RST}")
         try:
-            return self._chat_impl(user_input)
+            out = self._chat_impl(user_input)
+            self._maybe_cost_warning()
+            return out
         finally:
             checkpoint.clear()
 
@@ -1061,6 +1215,9 @@ class Assistant:
         if low.startswith("!instructions"):
             parts = user_input.strip().split(None, 1)
             return self._instructions_cmd(parts[1:] if len(parts) > 1 else [])
+        if low.startswith("!memory"):
+            parts = user_input.strip().split(None, 1)
+            return self._memory_cmd(parts[1:] if len(parts) > 1 else [])
         if low.startswith("!agentic"):
             return self._agentic_cmd(user_input)
         if low.startswith("!autorun"):
@@ -1146,7 +1303,11 @@ class Assistant:
                 return f"{GRN}  ✓ subagents {'ON' if enabled else 'OFF'}{RST} {DIM}(saved){RST}"
             state = f"{GRN}ON{RST}" if self.config.subagents else f"{DIM}OFF{RST}"
             return f"  subagents: {state}  {DIM}(!subagents on|off){RST}"
-        if low == "!cost":                    return self.tracker.summary()
+        if low == "!cost" or low.startswith("!cost "):
+            args = user_input.strip().split()[1:]
+            if args and args[0].lower() == "limit":
+                return self._cost_limit_cmd(args[1:])
+            return self.tracker.summary()
         if low == "!git":
             gc = get_git_context(self.workspace)
             return f"{DIM}{gc}{RST}" if gc else f"{DIM}  not a git repo{RST}"
@@ -1379,7 +1540,10 @@ class Assistant:
         self._note_checkpoint(files=[rel])
         lines = len(content.splitlines())
         self._log_change("write", f"wrote {path}", f"{lines} lines · {resolved}")
-        return f"wrote {path} ({lines} lines)"
+        if self._read_back(resolved, rel) != content:
+            return (f"wrote {path} BUT verification FAILED — on-disk content "
+                    f"differs from what was sent. Do not build on this file; retry the write.")
+        return f"wrote {path} ({lines} lines) · verified on disk"
 
     def _tool_edit(self, args: dict) -> str:
         path = str(args.get("path", ""))
@@ -1394,11 +1558,15 @@ class Assistant:
         if content.count(old) != 1:
             return f"edit_file refused: old text occurs {content.count(old)} times (must be exactly 1)"
         self.undo.backup(resolved)
-        self.fm.write(rel, content.replace(old, new, 1), silent=True)
+        expected = content.replace(old, new, 1)
+        self.fm.write(rel, expected, silent=True)
         self.undo.save_manifest()
         self._note_checkpoint(files=[rel])
         self._log_change("patch", f"edited {path}", resolved)
-        return f"edited {path} (1 exact match replaced)"
+        if self._read_back(resolved, rel) != expected:
+            return (f"edited {path} BUT verification FAILED — on-disk content "
+                    f"differs from the edit. Do not build on this file; retry the edit.")
+        return f"edited {path} (1 exact match replaced) · verified on disk"
 
     def _tool_read(self, args: dict) -> str:
         path = str(args.get("path", ""))
@@ -1698,6 +1866,17 @@ class Assistant:
         return None
 
     # ── Reply completeness ───────────────────────────────────────────────────────
+    def _read_back(self, resolved: str, rel: str):
+        """Raw on-disk/backend content for post-write verification."""
+        try:
+            return self.fm.backend.read(rel)
+        except Exception:
+            try:
+                with open(resolved, encoding="utf-8") as f:
+                    return f.read()
+            except OSError:
+                return None
+
     def _existing_content(self, path: str) -> str | None:
         safe, resolved = self._tool_path(path)
         if not safe or not os.path.exists(resolved):
@@ -1959,6 +2138,7 @@ class Assistant:
         # write_file — tolerant named writes only. No anonymous output_N saver.
         writes, remaining, unclosed = parse_writes(remaining, self._existing_content)
         saved_lines = []
+        written_content = {}
         for spec in writes:
             if not spec.complete:
                 out.append(f"{YL}  ⚠ incomplete write_file tag for {spec.path} — ignored{RST}")
@@ -1973,6 +2153,7 @@ class Assistant:
             lines_n = len(spec.content.splitlines())
             files_written.append((spec.path, lines_n))
             saved_lines.append((spec.path, lines_n))
+            written_content[spec.path] = spec.content
             out.append(f"{GRN}  ✓{RST} {WB}{spec.path}{RST} "
                        f"{DIM}({lines_n} lines){RST}")
             self._log_change("write", f"wrote {spec.path}",
@@ -1994,6 +2175,7 @@ class Assistant:
             if not safe:
                 out.append(f"{RED}  ✗ blocked delete (outside working folder): {path}{RST}")
                 continue
+            out.append(self._destructive_preview(resolved))
             self.undo.backup(resolved)
             result = self.fm.delete(os.path.relpath(resolved, self.workspace))
             out.append(f"{GRN}  ✓{RST} {WB}{result}{RST}")
@@ -2005,18 +2187,25 @@ class Assistant:
         if receipt:
             if saved_lines:
                 verified = []
+                mismatched = []
                 for path, _n in saved_lines:
                     safe, resolved = self._tool_path(path)
-                    try:
-                        if not safe or not os.path.isfile(resolved):
-                            raise OSError("missing")
-                        with open(resolved, encoding="utf-8") as f:
-                            actual = len(f.read().splitlines())
-                        verified.append(f"{path} ({actual} lines)")
-                    except OSError:
+                    rel = os.path.relpath(resolved, self.workspace) if safe else path
+                    expected = written_content.get(path)
+                    actual = self._read_back(resolved, rel) if safe else None
+                    if actual is None:
                         verified.append(f"{path} (not verified)")
+                    elif expected is not None and actual != expected:
+                        mismatched.append(path)
+                        verified.append(f"{path} (MISMATCH)")
+                    else:
+                        verified.append(f"{path} ({len(actual.splitlines())} lines)")
                 out.append(f"{GRN}  saved {', '.join(verified)}{RST}")
-                if all("not verified" not in v for v in verified):
+                if mismatched:
+                    out.append(f"{RED}  ✗ write verification failed for {', '.join(mismatched)} — "
+                               f"on-disk content differs from what was sent. "
+                               f"Do not build on it; the write needs retrying.{RST}")
+                elif all("not verified" not in v for v in verified):
                     out.append(f"{DIM}  ✓ verified on disk{RST}")
             else:
                 out.append(f"{DIM}  nothing was saved{RST}")
@@ -2307,7 +2496,7 @@ class Assistant:
         try:
             t = cmd_timeout(cmd, default=15)
             r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
-                               timeout=t, cwd=self.root)
+                               timeout=t, cwd=self.root, stdin=subprocess.DEVNULL)
             out = (r.stdout + r.stderr).strip()
             err_kws = ("error","traceback","exception","syntaxerror","nameerror",
                        "typeerror","importerror","fatal","undefined is not")
@@ -2456,7 +2645,8 @@ class Assistant:
         git_str = ""
         if is_git_repo(self.workspace):
             branch = subprocess.run("git branch --show-current", shell=True,
-                                    capture_output=True, text=True, cwd=self.root).stdout.strip()
+                                    capture_output=True, text=True, cwd=self.root,
+                                    stdin=subprocess.DEVNULL).stdout.strip()
             git_str = f"\n{DIM}  git      :{RST} {WB}{branch}{RST}"
         autorun_str = (f"{DIM}n/a (high){RST}" if self.security_mode == "high"
                         else (f"{OR}on{RST}" if self.config.autorun else f"{GRN}off{RST}"))
@@ -2495,13 +2685,20 @@ class Assistant:
         return check_command(cmd, self.workspace, strict=strict, path_ok=path_ok)
 
     def _shell(self, cmd: str) -> str:
+        interactive = interactive_timeout(cmd) is not None
+        timeout = INTERACTIVE_TIMEOUT if interactive else cmd_timeout(cmd)
         try:
             r = subprocess.run(cmd, shell=True, capture_output=True,
-                               text=True, timeout=cmd_timeout(cmd), cwd=self.root)
+                               text=True, timeout=timeout, cwd=self.root,
+                               stdin=subprocess.DEVNULL)
             out = (r.stdout + r.stderr).strip()
             return f"{DIM}{out}{RST}" if out else f"{DIM}  [done]{RST}"
         except subprocess.TimeoutExpired:
-            return f"{RED}  [timeout after {cmd_timeout(cmd)}s]{RST}"
+            if interactive:
+                return (f"{RED}  [interactive command killed after {timeout}s — Moon can't "
+                        f"drive a terminal UI; run it yourself, or use a non-interactive "
+                        f"flag (-m/--message, -y, --no-edit)]{RST}")
+            return f"{RED}  [timeout after {timeout}s]{RST}"
         except Exception as e:
             return f"{RED}  [error] {e}{RST}"
 
@@ -2672,10 +2869,47 @@ class Assistant:
         return (f"{GRN}  ✓{RST} {WB}security → {arg}{RST} {DIM}(saved){RST}\n"
                 f"{OR}  restart Moon to apply{RST}")
 
+    def _destructive_preview(self, resolved: str) -> str:
+        """Two lines describing what a delete would destroy — printed
+        BEFORE deletion happens, so nothing is removed silently."""
+        if os.path.isdir(resolved) and not os.path.islink(resolved):
+            files = dirs = total = 0
+            shown = []
+            stop = False
+            for root, dnames, fnames in os.walk(resolved):
+                dirs += len(dnames)
+                for fn in fnames:
+                    files += 1
+                    try:
+                        total += os.path.getsize(os.path.join(root, fn))
+                    except OSError:
+                        pass
+                    if len(shown) < 5 and root == resolved:
+                        shown.append(fn)
+                    if files >= 3000:
+                        stop = True
+                        break
+                if stop:
+                    break
+            listing = ", ".join(shown)
+            if files > len(shown):
+                listing += f" (+{files - len(shown)} more)"
+            return (f"{DIM}  preview: directory · {files} file(s)"
+                    f"{' (truncated scan)' if stop else ''} · {dirs} subfolder(s) · "
+                    f"{total / 1_000_000:.1f} MB{RST}\n"
+                    f"{DIM}    {listing}{RST}")
+        try:
+            st = os.stat(resolved)
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
+            return (f"{DIM}  preview: file · {st.st_size:,} bytes · modified {when}{RST}")
+        except OSError:
+            return f"{DIM}  preview: path does not exist (nothing to delete){RST}"
+
     def _confirm_delete(self, path: str) -> str:
         safe, resolved = self._validated_path(path)
         if not safe:
             return f"{RED}  ✗ blocked delete: {path}{RST}"
+        print(self._destructive_preview(resolved))
         print(f"  {RED}Delete '{path}'?{RST} {DIM}[y/N]{RST} ", end="")
         if input().strip().lower() == "y":
             self.undo.backup(resolved)

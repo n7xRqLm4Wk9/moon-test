@@ -133,7 +133,9 @@ Just type what you want:
 If Moon is interrupted mid-turn (Ctrl+C, the terminal dying, a crash), the
 next launch prints a one-time warning listing the files and commands that
 touched your disk during the unfinished turn, so nothing is silently lost —
-`!undo` restores backups.
+`!undo` restores backups. Before anything is deleted, Moon prints a
+preview of what will be destroyed (file/directory counts, sizes, first
+entries) — in every mode, including autorun.
 
 ### Commands
 
@@ -143,6 +145,7 @@ touched your disk during the unfinished turn, so nothing is silently lost —
 | `!default <n>` | Set and save a default model |
 | `!status` | Model, security mode, branch, file count, cost |
 | `!cost` | Token/cost summary for this session |
+| `!cost limit [usd\|off]` | Soft per-session spend limit — warns once past it, never blocks |
 | `!git` | Branch, status, diff, recent commits |
 | `!tree` | Project file tree |
 | `!folder [n\|name\|/]` | Focus on a subfolder; `/` = whole project (default) |
@@ -158,6 +161,7 @@ touched your disk during the unfinished turn, so nothing is silently lost —
 | `!undo` | Revert the last AI-made changes (backups are per project, kept 7 days) |
 | `!changes [n]` | Show the last `n` logged changes (default 10) |
 | `!instructions [edit\|clear]` | View/edit/remove `MOON.md` project instructions |
+| `!memory [edit\|clear]` | View/edit/remove `.moon/memory.md` — durable project facts Moon reads every turn |
 | `!agentic true/false` | Toggle the multi-step fix-it-yourself loop |
 | `!autorun true/false` | Toggle whether AI shell commands run automatically |
 | `!searchmode true/false` | Toggle automatic URL/GitHub-file fetching (free) |
@@ -235,6 +239,25 @@ Moon reads it fresh every turn and follows it, e.g.:
 `!instructions` shows the current file, `!instructions edit` opens it in
 `$EDITOR` (creating it from a template if it doesn't exist yet), and
 `!instructions clear` removes it.
+
+## Project memory (.moon/memory.md)
+
+`MOON.md` is yours — standing instructions. `.moon/memory.md` is the
+project's — durable, verified facts about the codebase that outlive a
+single session and get read every turn: deploy procedures, "this file is
+generated", test requirements, past decisions. Keep it short and factual;
+stale entries mislead.
+
+```markdown
+# Project memory for Moon
+- Deploys go through `make release`, never by hand
+- core/api.py is generated — don't edit it directly
+- Tests must pass on Python 3.8
+```
+
+`!memory` shows it, `!memory edit` opens it in `$EDITOR` (creating it
+from a template), `!memory clear` removes it. Capped at 3,000 characters;
+longer files are truncated with a marker.
 
 ## Security modes
 

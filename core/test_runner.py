@@ -50,7 +50,8 @@ def run_tests(workspace: str, cmd: str | None = None) -> dict:
     timeout = cmd_timeout(cmd)
     try:
         r = subprocess.run(cmd, shell=True, capture_output=True,
-                           text=True, timeout=timeout, cwd=workspace)
+                           text=True, timeout=timeout, cwd=workspace,
+                           stdin=subprocess.DEVNULL)
         output = (r.stdout + r.stderr).strip()
         if len(output) > 2000:
             output = output[:2000] + "\n... [truncated]"
@@ -78,7 +79,8 @@ def run_specific_test(target: str, workspace: str) -> dict:
     timeout = cmd_timeout(cmd)
     try:
         r = subprocess.run(cmd, shell=True, capture_output=True,
-                           text=True, timeout=timeout, cwd=workspace)
+                           text=True, timeout=timeout, cwd=workspace,
+                           stdin=subprocess.DEVNULL)
         output = (r.stdout + r.stderr).strip()
         ok = r.returncode == 0
         return {"output": output, "passed": 1 if ok else 0,

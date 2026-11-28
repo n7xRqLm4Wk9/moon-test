@@ -24,6 +24,35 @@ SLOW_CMD_MARKERS = (
 )
 DEFAULT_CMD_TIMEOUT = 60     # generous default for one-off commands
 SLOW_CMD_TIMEOUT    = 600    # 10 min — build/dependency-install commands
+INTERACTIVE_TIMEOUT = 8      # kill interactive hangs fast — Moon cannot drive a TTY
+
+# Commands that need a real terminal (editor, pager, REPL, interactive
+# init). With stdin=DEVNULL most of them fail quickly on their own, but
+# some still spin or eat CPU — so they get a hard 8-second ceiling and a
+# clear message instead of a silent hang until the general timeout.
+# A false positive costs one re-run; a false negative costs ten minutes.
+# Best-effort heuristics, erring toward false positives (one clear message,
+# user re-runs non-interactively) over false negatives (silent 10-minute hang).
+INTERACTIVE_CMD_RE = re.compile(
+    r"(?:^|[;&|]\s*|&&\s*|\|\|\s*)(?:sudo\s+)?"
+    r"(?:vim?|nvim|nano|emacs|pico|helix|less|more|most|man|top|htop|btop|watch)\b"
+    r"|(?:^|[;&|]\s*)(?:python3?|node|irb|ipython|mysql|psql|sqlite3|mongosh|redis-cli|telnet|ftp)\s*$"
+    r"|git\s+commit(?![^\n]*(?:-m\b|--message\b|--file\b|-F\b))"   # no message flag -> editor
+    r"|git\s+merge(?![^\n]*(?:-m\b|--message\b|--no-edit\b|--no-commit\b))"
+    r"|git\s+revert(?![^\n]*(?:--no-edit\b|-n\b))"                  # revert opens an editor by default
+    r"|git\s+rebase\s+(?:-i\b|--interactive\b)"
+    r"|git\s+(?:tag|cherry-pick)\s+(?:-a\b|-e\b|--annotate\b|--edit\b)"
+    r"(?![^\n]*(?:-m\b|--message\b|-F\b|--file\b))"
+    r"|git\s+add\s+-p\b"
+    r"|npm\s+(?:init|create)\b(?![^\n]*-y\b)"
+    r"|npm\s+run\s+(?:dev|start)\b"
+    r"|(?:^|[;&|]\s*)read\b",
+    re.IGNORECASE,
+)
+
+def interactive_timeout(cmd: str):
+    """INTERACTIVE_TIMEOUT if `cmd` needs a TTY, else None."""
+    return INTERACTIVE_TIMEOUT if INTERACTIVE_CMD_RE.search(cmd or "") else None
 
 def cmd_timeout(cmd: str, default: int = DEFAULT_CMD_TIMEOUT) -> int:
     low = cmd.lower()
@@ -66,8 +95,8 @@ def run_file(path: str, workspace: str, timeout: int = 15) -> dict:
     try:
         r = subprocess.run(
             cmd, shell=True, capture_output=True,
-            text=True, timeout=timeout, cwd=workspace
-        )
+            text=True, timeout=timeout, cwd=workspace,
+            stdin=subprocess.DEVNULL)
         combined = (r.stdout + r.stderr).strip()
         err_kws  = ("error","traceback","exception","syntaxerror",
                     "nameerror","typeerror","importerror","fatal","undefined")
@@ -111,8 +140,8 @@ def lint_file(path: str, workspace: str) -> dict:
             try:
                 r = subprocess.run(
                     cmd, shell=True, capture_output=True,
-                    text=True, timeout=20, cwd=workspace
-                )
+                    text=True, timeout=20, cwd=workspace,
+                    stdin=subprocess.DEVNULL)
                 output = (r.stdout + r.stderr).strip()
                 issues = len(re.findall(r'error|warning|E\d{3,}|W\d{3,}', output, re.IGNORECASE))
                 return {"tool": tool, "output": output, "issues": issues}
@@ -150,8 +179,8 @@ def run_with_log(cmd: str, workspace: str, timeout: int | None = None) -> dict:
     try:
         r = subprocess.run(
             cmd, shell=True, capture_output=True,
-            text=True, timeout=timeout, cwd=workspace
-        )
+            text=True, timeout=timeout, cwd=workspace,
+            stdin=subprocess.DEVNULL)
         output = (r.stdout + r.stderr).strip()
         return {"output": output, "exit_code": r.returncode,
                 "error": r.returncode != 0}
