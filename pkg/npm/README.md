@@ -7,11 +7,6 @@ npm install -g mooncode
 mooncode
 ```
 
-Version clock: **+0.0.1 per update**, independent of Moon's git tags —
-the launcher always fetches the latest Moon release at run time, so the
-package only changes when the launcher itself changes (or this note is
-updated). Currently cut against Moon v2.2.2.
-
 This package is a ~15 KB launcher. There is no node app inside: it wraps
 `launch.py`, which fetches the latest Moon release from GitHub at run
 time and starts it. Your OpenRouter key, sessions and logs live in
@@ -19,11 +14,12 @@ time and starts it. Your OpenRouter key, sessions and logs live in
 package is published once and never needs to chase Moon's releases.
 
 - State folder: `~/.moon` (override `MOON_HOME`)
-- Pinned release: `MOON_TAG=v2.2.0 mooncode`
+- Pinned release: `MOON_TAG=v2.2.2 mooncode`
 - Cache-only (offline-safe): `MOON_NO_UPDATE_CHECK=1 mooncode`
 - Python 3.8+ required (Moon is pure Python stdlib; Termux: `pkg install python`)
 
-Manual release process (maintainer): bump `"version"` in `package.json`
-only to note which Moon release this was cut against — the launcher always
-fetches the latest tag regardless. Re-sync `launch.py` from the repo root
-whenever it changes.
+Maintenance (maintainer): the npm package version is frozen on purpose —
+it is not tied to Moon's git tags. `mooncode` always fetches the latest
+Moon release at run time, so the package only needs re-publishing if
+`launch.py` or `bin/mooncode` themselves change. Re-sync `launch.py` from
+the repo root whenever it does, bump `"version"` by one patch, publish.
