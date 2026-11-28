@@ -394,6 +394,14 @@ keeps the spinner alive while tokens arrive; set `MOON_STREAM=0` to force a
 single non-streaming response. Pressing Ctrl+C mid-stream keeps the text
 that already arrived and applies no partial file edits.
 
+## Long sessions
+
+Moon keeps a compact, rolling digest of the older parts of the
+conversation. Past ~1000 tokens of digest, one cheap model pass compresses
+it into a single "session summary" line instead of dropping the oldest
+context on the floor; on any failure the deterministic trim simply keeps
+the newest entries. Short sessions never touch the network for this.
+
 ## Native tools and helpers
 
 ## Context modes
