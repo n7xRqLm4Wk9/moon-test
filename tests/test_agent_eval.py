@@ -35,6 +35,20 @@ class ScriptedModel:
         return self.fn(self.calls), None
 
 
+FAILURE_MARKERS = ("not ok",      # node TAP reporter (default ≤ Node 22)
+                  "failing",     # node spec reporter (Node ≥ 23 non-TTY)
+                  "\u2716",         # node spec reporter ✖
+                  "FAILED",      # pytest
+                  "AssertionError")  # python unittest tracebacks
+
+
+def has_failure_evidence(text: str) -> bool:
+    """True when text contains real test-runner failure output, whatever
+    reporter produced it — evals must not pin Node's changing defaults."""
+    low = text.lower()
+    return any(m in text or m.lower() in low for m in FAILURE_MARKERS)
+
+
 def transcript(calls) -> str:
     parts = []
     for call in calls:
@@ -341,7 +355,7 @@ class ReviewerEvals(unittest.TestCase):
                 return ('PLAN:\n- write the engine\nACTION:\n'
                         '<write_file path="tictactoe.js">\n' + TTT_BUGGY + '\n</write_file>')
             # second call: Moon ran the tests itself; failures come back in TEST OUTPUT
-            assert "not ok" in t, "model must see Moon's real test failures, not guess"
+            assert has_failure_evidence(t), "model must see Moon's real test failures, not guess"
             return ('PLAN:\n- fix the diagonal logic\nACTION:\n'
                     '<write_file path="tictactoe.js">\n' + TTT_FIXED + '\n</write_file>')
 
@@ -355,7 +369,8 @@ class ReviewerEvals(unittest.TestCase):
                 h.assistant.chat("run the tests and fix any failure")
 
             # the model was shown real failures from Moon's own runner
-            self.assertIn("not ok", transcript(h.model.calls))
+            self.assertTrue(has_failure_evidence(transcript(h.model.calls)),
+                            transcript(h.model.calls)[-600:])
             final = open(os.path.join(h.workspace, "tictactoe.js")).read()
             self.assertIn("2,4,6", final)
 
