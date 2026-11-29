@@ -171,7 +171,7 @@ JSON_PROTOCOL_PROMPT = (
 def _try_json(text: str):
     try:
         return json.loads(text)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
 
 
@@ -221,7 +221,7 @@ def json_calls_from(text: str) -> list:
     for m in re.finditer(r'\{\s*"tool', text):
         try:
             obj, _end = decoder.raw_decode(text[m.start():])
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         calls.extend(_normalize_json_calls(obj))
     return calls
