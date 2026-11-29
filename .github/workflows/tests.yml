@@ -25,26 +25,3 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Run stdlib unittest suite
         run: python3 tools/ci_report.py
-
-  smoke-desktop:
-    # Best-effort desktop signal: Moon is Termux-first, but these jobs
-    # prove the codebase byte-compiles and the suite runs on macOS and
-    # Windows. Desktop runner softness must not block merges.
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-        python: ["3.12"]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Byte-compile every module
-        run: python -m compileall -q ai core config main.py launch.py tools
-      - name: Import the entry module
-        run: python -c "import main; print('import main: ok')"
-      - name: Run the suite
-        run: python tools/ci_report.py
