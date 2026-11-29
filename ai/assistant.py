@@ -181,9 +181,13 @@ def _within(p: str, base: str) -> bool:
     return p == base or p.startswith(base + os.sep)
 
 # System locations that are never allowed, in any security mode.
+# Note the /private/* twins: on macOS, realpath() canonicalizes
+# /etc -> /private/etc (and /var, /tmp), so the denylist must name the
+# resolved target or it never matches.
 BLOCKED_PREFIXES = (
     '/proc', '/sys', '/dev', '/etc', '/bin', '/sbin',
     '/usr/bin', '/usr/sbin', '/data/data/com.termux/files/usr',
+    '/private/etc', '/private/var', '/private/tmp',
 )
 
 def _is_blocked(resolved: str) -> bool:

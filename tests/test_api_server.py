@@ -44,6 +44,7 @@ class TestApiServerSessions(unittest.TestCase):
         self.assertTrue(api_server.SESSION_ID_RE.fullmatch("telegram-1234"))
         self.assertIsNone(api_server.SESSION_ID_RE.fullmatch("../etc/passwd"))
 
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits have no meaning on Windows")
     def test_new_secret_file_is_created_private(self):
         import api_server
         with tempfile.TemporaryDirectory() as d:
@@ -53,6 +54,7 @@ class TestApiServerSessions(unittest.TestCase):
                 api_server._load_or_create_secret()
             self.assertEqual(stat.S_IMODE(os.stat(secret).st_mode), 0o600)
 
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits have no meaning on Windows")
     def test_existing_secret_file_permissions_are_tightened(self):
         import api_server
         with tempfile.TemporaryDirectory() as d:
