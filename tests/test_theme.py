@@ -23,7 +23,7 @@ class TestTheme(unittest.TestCase):
             if any(part in {".git", "__pycache__"} for part in path.parts):
                 continue
             with self.subTest(path=path):
-                self.assertNotIn(OLD_PURPLE, path.read_text())
+                self.assertNotIn(OLD_PURPLE, path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -116,7 +116,8 @@ class FolderAttachTests(unittest.TestCase):
         _write(os.path.join(ws, "pkg", "main.py"), "print('main')\n")
         _write(os.path.join(ws, "pkg", "util.py"), "def helper():\n    return 7\n")
         _write(os.path.join(ws, "pkg", "src", "deep.py"), "DEEP = True\n")
-        _write(os.path.join(ws, "pkg", "logo.png"), "\x89PNG\r\n\x1a\n" + "0" * 100)
+        with open(os.path.join(ws, "pkg", "logo.png"), "wb") as _f:
+            _f.write(b"\x89PNG\r\n\x1a\n" + b"0" * 100)
         _write(os.path.join(ws, "pkg", "huge.txt"), "x" * 9000)
         self.addCleanup(self._harness.__exit__, None, None, None)
 

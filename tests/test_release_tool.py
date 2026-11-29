@@ -18,7 +18,7 @@ OLD, NEW = "2.4.0", "9.9.9"
 
 class BumpContentTests(unittest.TestCase):
     def _bump(self, rel):
-        return release.bump_content(rel, (ROOT / rel).read_text(), OLD, NEW)
+        return release.bump_content(rel, (ROOT / rel).read_text(encoding="utf-8"), OLD, NEW)
 
     def test_settings_bumps_app_version_only(self):
         out, n = self._bump("config/settings.py")
@@ -55,12 +55,12 @@ class BumpContentTests(unittest.TestCase):
         self.assertNotIn("docs/versions.html", release.TARGETS)
         with self.assertRaises(ValueError):
             release.bump_content("docs/versions.html",
-                                 (ROOT / "docs/versions.html").read_text(),
+                                 (ROOT / "docs/versions.html").read_text(encoding="utf-8"),
                                  OLD, NEW)
 
     def test_old_to_new_twice_is_stable(self):
         # bumping an already-bumped file must be a no-op (idempotency guard)
-        content = (ROOT / "config/settings.py").read_text()
+        content = (ROOT / "config/settings.py").read_text(encoding="utf-8")
         out, n = release.bump_content("config/settings.py", content, OLD, NEW)
         self.assertEqual(n, 1)
         out2, n2 = release.bump_content("config/settings.py", out, NEW, "10.0.0")

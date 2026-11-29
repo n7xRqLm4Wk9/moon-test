@@ -14,7 +14,8 @@ from ai.assistant import UndoManager  # noqa: E402
 class TestUndoManager(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = self.tmp.name
+        # canonicalize: Windows temp roots may use 8.3 short names (RUNNER~1)
+        self.root = os.path.realpath(self.tmp.name)
         self.ws1 = os.path.join(self.root, "project1")
         self.ws2 = os.path.join(self.root, "project2")
         os.makedirs(self.ws1)

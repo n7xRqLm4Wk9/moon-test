@@ -15,7 +15,7 @@ class TestPythonCompat(unittest.TestCase):
         for path in sorted(ROOT.glob("**/*.py")):
             if ".git" in path.parts:
                 continue
-            source = path.read_text()
+            source = path.read_text(encoding="utf-8")
             try:
                 tree = ast.parse(source)
             except SyntaxError:
@@ -34,7 +34,7 @@ class TestPythonCompat(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_install_docs_claim_is_specific(self):
-        requirements = (ROOT / "requirements.txt").read_text()
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
         self.assertIn("Python 3.8+", requirements)
 
 
