@@ -9,7 +9,8 @@ Design rules:
   mismatch or absence is a refusal, the install stays untouched.
 - Only https to GitHub hosts; redirects to any other host are refused.
 - Overlays the new tree onto the current install while preserving local
-  state: config/api_key.env, config/session.db, config/update_check.json,
+  state: config/api_key.env, config/connectors.env, config/opencode.env,
+  config/session.db, config/update_check.json,
   logs/ — your token, setup flag and history survive an update.
 - Set MOON_NO_UPDATE_CHECK=1 to disable entirely.
 
@@ -150,6 +151,8 @@ CHECK_INTERVAL = 24 * 3600
 # Paths (relative to install root) that belong to the person, not to Moon.
 _PRESERVE_FILES = (
     os.path.join("config", "api_key.env"),
+    os.path.join("config", "connectors.env"),
+    os.path.join("config", "opencode.env"),
     os.path.join("config", "session.db"),
     os.path.join("config", "update_check.json"),
 )

@@ -26,35 +26,21 @@ mkdir -p "$OUT"
 # ── Obfuscate ─────────────────────────────────────────────────────────────────
 echo -e "${DIM}  · obfuscating...${RST}"
 cd "$SRC"
-pyarmor gen -O "$OUT" \
-    main.py \
-    api_server.py \
-    telegram_bot.py \
-    ai/assistant.py \
-    ai/router.py \
-    ai/openrouter_client.py \
-    ai/fusion.py \
-    ai/browser.py \
-    core/context_engine.py \
-    core/file_manager.py \
-    core/storage_backend.py \
-    core/local_backend.py \
-    core/project_scanner.py \
-    core/analyser.py \
-    core/cost_tracker.py \
-    core/git_context.py \
-    core/test_runner.py \
-    core/web_fetch.py \
-    core/session_store.py \
-    core/theme.py \
-    core/sanitize.py \
-    config/settings.py \
-    2>/dev/null
+# Include every runtime Python module, not a hand-maintained list that
+# silently goes stale when Moon gains a package. Tests/tools are excluded.
+mapfile -t PY_SOURCES < <(
+    printf '%s\n' main.py api_server.py telegram_bot.py
+    find ai core config -maxdepth 1 -type f -name '*.py' \
+        ! -name '__init__.py' -print | sort
+)
+pyarmor gen -O "$OUT" "${PY_SOURCES[@]}" 2>/dev/null
 
 # ── Copy non-py files ─────────────────────────────────────────────────────────
 echo -e "${DIM}  · copying assets...${RST}"
 cp requirements.txt "$OUT/"
 cp config/api_key.env.example "$OUT/config/" 2>/dev/null || true
+cp config/connectors.env.example "$OUT/config/" 2>/dev/null || true
+cp config/opencode.env.example "$OUT/config/" 2>/dev/null || true
 cp .gitignore "$OUT/" 2>/dev/null || true
 
 # Copy __init__.py files (not obfuscated, they're empty)

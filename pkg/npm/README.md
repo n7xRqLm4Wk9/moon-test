@@ -9,7 +9,7 @@ mooncode
 
 This package is a ~15 KB launcher. There is no node app inside: it wraps
 `launch.py`, which fetches the latest Moon release from GitHub at run
-time and starts it. Your OpenRouter key, sessions and logs live in
+time and starts it. Your provider keys, sessions and logs live in
 `~/.moon` (override with `MOON_HOME`), never in the npm tree — so this
 package is published once and never needs to chase Moon's releases.
 

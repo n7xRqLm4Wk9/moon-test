@@ -7,6 +7,7 @@ import http.client
 from dataclasses import dataclass
 
 from ai.native_tools import as_anthropic_tools
+import core.opencode as opencode_client
 from core.raw_response_logger import log_reply
 
 _LOCAL = threading.local()
@@ -80,6 +81,7 @@ KEYS = {
     "gemini":     lambda: os.environ.get("GEMINI_API_KEY",""),
     "custom":     lambda: os.environ.get("API_CUSTOM_KEY",""),
 "ollama":     lambda: "ollama",   # local daemons ignore auth; key only satisfies the shared path
+    "opencode":   lambda: opencode_client.active_key(),
 }
 
 def _load_env_file():
@@ -123,6 +125,7 @@ def detect_provider(model: str) -> str:
     if m.startswith("ollama/") or m.startswith("local/"):
         return "ollama"
     if m.startswith("custom/"):  return "custom"
+    if m.startswith("opencode/"): return "opencode"
     # Direct API models (no slash prefix)
     if m.startswith("gpt-"):     return "openai"
     if m.startswith("claude-"):  return "anthropic"
@@ -458,6 +461,12 @@ def call_openrouter(messages: list, model: str,
         # resolved at call time so MOON_OLLAMA_URL is honored per session
         from ai.local_models import local_chat_url, local_base
         url = local_chat_url()
+    elif provider == "opencode":
+        # resolved at call time so !opencode use / reconnects are honored
+        url = opencode_client.active_root() + "/openai/v1/chat/completions"
+        cap = opencode_client.output_limit_for(model)
+        if cap:
+            max_tokens = min(max_tokens, cap)
     else:
         url = ENDPOINTS.get(provider, ENDPOINTS["openrouter"])
     key = KEYS.get(provider, KEYS["openrouter"])()
@@ -471,7 +480,9 @@ def call_openrouter(messages: list, model: str,
         )
 
     # Strip provider prefix for actual model name
-    actual_model = model.split("/", 1)[1] if "/" in model and provider in ("custom", "ollama") else model
+    actual_model = (model.split("/", 1)[1]
+                    if "/" in model and provider in ("custom", "ollama", "opencode")
+                    else model)
 
     wire_messages = _anthropic_messages(messages) if provider == "anthropic" else messages
     body = {
@@ -500,9 +511,11 @@ def call_openrouter(messages: list, model: str,
     # it is ignored (not every provider accepts it).
     if reasoning and provider == "openrouter":
         body["reasoning"] = {"effort": reasoning}
-    # Server tools (e.g. openrouter:web_search) — OpenRouter-only; other
-    # providers' direct APIs use a different tool-calling schema, and
-    # Moon doesn't currently need tools on those paths.
+    # Server tools (e.g. openrouter:web_search) are an OpenRouter-only
+    # extension; OpenCode's OpenAI-compatible inference API has its own
+    # tool schema and does not accept openrouter:* tool types. Native tool
+    # loops build provider-appropriate tool objects themselves and pass
+    # native=True.
     if tools and (provider == "openrouter" or native):
         body["tools"] = as_anthropic_tools(tools) if provider == "anthropic" else tools
     # Streaming is opt-in per call (the REPL passes a callback). Anthropic's
@@ -521,6 +534,10 @@ def call_openrouter(messages: list, model: str,
     if provider == "openrouter":
         headers["HTTP-Referer"] = "https://github.com/moon-cli/moon"
         headers["X-Title"]      = "Moon Terminal IDE"
+    if provider == "opencode":
+        headers["User-Agent"]       = opencode_client.UA
+        headers["X-Title"]          = "Moon Terminal IDE"
+        headers["x-opencode-session"] = opencode_client.session_id()
     if provider == "anthropic":
         headers["x-api-key"]         = key
         headers["anthropic-version"]  = "2023-06-01"
@@ -598,6 +615,8 @@ def call_openrouter(messages: list, model: str,
 
         except urllib.error.HTTPError as e:
             resp_body = e.read().decode("utf-8", errors="replace")
+            if provider == "opencode":
+                resp_body = opencode_client.clean_text(resp_body, 500)
             if e.code == 429:
                 wait = 2 ** attempt
                 print(f"  [rate limit] waiting {wait}s...")
@@ -605,8 +624,28 @@ def call_openrouter(messages: list, model: str,
                 continue
             if native and e.code == 400 and "tool" in resp_body.lower():
                 raise ToolsUnsupported(f"{provider} rejected tools: {resp_body[:200]}")
+            if provider == "opencode" and e.code in (401, 403):
+                reason = ""
+                lower = resp_body.lower()
+                if e.code == 403 and (model.lower().endswith("-free")
+                                      or "free-tier" in lower
+                                      or "requires opencode" in lower
+                                      or "entitlement" in lower):
+                    reason = ("\nOpenCode free-tier chat models are reserved for the OpenCode client. "
+                              "Use a paid model, an OpenCode Go model included in your plan, "
+                              "or run the opencode CLI for the free models.")
+                    safe_model = opencode_client.clean_text(model, 128)
+                    raise PermissionError(f"OpenCode refused '{safe_model}' (HTTP 403).{reason}")
+                safe_body = opencode_client.clean_text(resp_body, 300)
+                raise PermissionError(f"OpenCode auth failed (HTTP {e.code}).\n{safe_body}")
             if e.code in (401, 403):
                 raise PermissionError(f"Auth failed for '{provider}'.\n{resp_body}")
+            if provider == "opencode" and e.code == 404:
+                safe_model = opencode_client.clean_text(model, 128)
+                safe_body = opencode_client.clean_text(resp_body, 200)
+                raise ModelUnavailableError(
+                    f"'{safe_model}' unavailable (HTTP 404): {safe_body}"
+                )
             if e.code == 404 or (e.code in (400, 502, 503) and model.endswith(":free")):
                 raise ModelUnavailableError(
                     f"'{model}' unavailable (HTTP {e.code}): {resp_body[:200]}"

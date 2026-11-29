@@ -12,11 +12,12 @@ from ai.native_tools import (openai_tools, parse_arguments,
                              protocol_cache_path,
                              connector_tool_names)
 from ai.openrouter_client import (call_openrouter, clear_reply_meta, reply_meta,  # noqa: F401
-                                  search_models, test_connection,
+                                  search_models, test_connection, detect_provider,
                                   NativeResult, StreamInterrupted, ToolsUnsupported)
 from ai.router import (get_active_model, get_active_label, set_model, set_default_model,
                        show_model_menu, register_search_results, format_search_results, MODELS,
-                       get_model_tags, get_active_tags, find_free_models, call_resilient, WEB_SEARCH_TOOL)
+                       get_model_tags, get_active_tags, find_free_models, call_resilient, WEB_SEARCH_TOOL,
+                       register_opencode_models)
 from ai.browser import ModelBrowser
 from ai.fusion import Fusion, FusionError
 from ai.roles import (ROLES, MODES, normalize_mode, role_label, role_addendum,
@@ -42,7 +43,9 @@ from core.reply_parser import count_code_lines, parse_writes
 from core.remote_policy import check_remote_command
 from core.sync import sync_tree, backup_tree, install_dir, SyncError
 from core.change_logger import ChangeLogger, recent as recent_changes
+from core.opencode import new_session_id, set_session_id
 from core.theme import ACCENT, DIM, TEXT as WB, OK as GRN, ERR as RED, WARN as YL, OR, RST
+CY = ACCENT
 from config.settings import (
     SECURITY_MODES, DEFAULT_SECURITY_MODE, SANDBOX_DIR_NAME,
     load_security_mode, save_security_mode, _find_or_create_sandbox,
@@ -401,7 +404,7 @@ SLASH_ALIASES = {
     "/log":     "!log",     "/undo":    "!undo",
     "/compact": "!compact", "/retry":   "!retry",
     "/connect": "!connect", "/connectors": "!connectors",
-    "/disconnect": "!disconnect", "/pr": "!pr",
+    "/disconnect": "!disconnect", "/opencode": "!opencode", "/pr": "!pr",
     "/instructions": "!instructions",
     "/security": "!security", "/file":  "!file", "/folder": "!folder",
     "/agentic": "!agentic",
@@ -737,6 +740,8 @@ def _help_groups():
         ("CONNECTORS", [
             ("!connect github", "connect GitHub (issues, PRs, CI, releases)"),
             ("!connectors", "connector status — what's live"),
+            ("!opencode", "connect OpenCode Go or Console — !opencode list"),
+            ("!disconnect opencode", "remove the active OpenCode key (or go|console|all)"),
             ("!disconnect github", "remove the GitHub token"),
             ("!pr", "branch → commit → push → PR, from this session"),
         ]),
@@ -810,6 +815,7 @@ class Assistant:
         self.fusion   = Fusion()
         self.fusion.workspace = self.workspace
         self.browser  = ModelBrowser(self.session)
+        self.opencode_session = new_session_id()
         self.mode = normalize_mode(self.session.get_setting("mode", "auto"))
         # Resolved per turn (see _resolve_turn_role); seeded from the
         # persisted mode so a tool call outside a turn context still
@@ -1354,6 +1360,9 @@ class Assistant:
 
         low = user_input.lower().strip()
         self._active_role = self._resolve_turn_role(user_input, attachments)
+        # Fusion/model paths run before _call(); bind this Assistant's Go
+        # session before any of them can make a request.
+        set_session_id(getattr(self, "opencode_session", None))
 
         for slash, bang in SLASH_ALIASES.items():
             if low == slash or low.startswith(slash + " "):
@@ -1452,6 +1461,10 @@ class Assistant:
                 if "tools" not in get_active_tags():
                     return (f"{YL}  ⚠ current model doesn't support tool calling{RST}\n"
                             f"{DIM}  pick one tagged 'tools' — see !model{RST}")
+                if detect_provider(get_active_model()) != "openrouter":
+                    return (f"{YL}  ⚠ web search needs OpenRouter{RST}\n"
+                            f"{DIM}  OpenCode API doesn't expose the OpenRouter web-search tool — "
+                            f"use !searchmode for pasted URLs, or !model to switch{RST}")
                 self.config.websearch = True
                 self.session.set_setting("websearch", True)
                 self._log_change("setting", "websearch ON", "model may spend credits on live searches")
@@ -1613,6 +1626,8 @@ class Assistant:
             return self._disconnect_cmd(parts[1].strip() if len(parts) > 1 else "")
         if low == "!connectors":
             return self._connectors_cmd()
+        if low == "!opencode" or low.startswith("!opencode "):
+            return self._opencode_cmd(user_input.strip().split(None, 1)[1] if " " in user_input.strip() else "")
         if low == "!pr" or low.startswith("!pr "):
             return self._pr_cmd()
 
@@ -2476,6 +2491,7 @@ class Assistant:
              on AND the active model actually supports tool calling;
              otherwise OpenRouter would just reject the request.
         """
+        set_session_id(getattr(self, "opencode_session", None))
         clear_reply_meta()
         self._last_reply_meta = {}
         role = self._active_role
@@ -2494,7 +2510,8 @@ class Assistant:
                 return json_reply
 
         tools = None
-        if self.config.websearch and "tools" in get_active_tags():
+        if (self.config.websearch and "tools" in get_active_tags()
+                and detect_provider(model) == "openrouter"):
             tools = [WEB_SEARCH_TOOL]
 
         def on_chunk(chunk: str):
@@ -2782,8 +2799,12 @@ class Assistant:
 
     def _disconnect_cmd(self, target: str = "") -> str:
         target = (target or "").strip().lower()
+        if target.startswith("opencode"):
+            parts = target.split()
+            plan = parts[1] if len(parts) > 1 else ""
+            return self._opencode_disconnect(plan)
         if target not in ("github", ""):
-            return f"{DIM}  unknown connector '{target}' — supported: github{RST}"
+            return f"{DIM}  unknown connector '{target}' — supported: github, opencode{RST}"
         import core.connectors as conn
         if conn.remove_github_token():
             self._log_change("connector", "disconnected github")
@@ -2814,6 +2835,187 @@ class Assistant:
         lines.append(f"{DIM}  writes always ask y/N · refused on non-interactive stdin · "
                      f"the token never reaches a prompt or a log{RST}")
         return "\n".join(lines)
+
+    def _opencode_help(self) -> str:
+        return (f"{DIM}  usage: !opencode                     — status / guided connect{RST}\n"
+                f"{DIM}  !opencode go                     — connect an OpenCode Go key{RST}\n"
+                f"{DIM}  !opencode console                — connect a Console (pay-as-you-go) key{RST}\n"
+                f"{DIM}  !opencode use go|console         — switch the active plan{RST}\n"
+                f"{DIM}  !opencode list                   — list models as o1… and !model o1{RST}\n"
+                f"{DIM}  !opencode disconnect [go|console|all]{RST}")
+
+    def _opencode_status(self) -> str:
+        import core.opencode as oc
+        st = oc.status()
+        active = st["active_plan"]
+        lines = [f"{ACCENT}  OpenCode{RST}"]
+        for plan, label in (("go", "Go ($10/mo subscription)"),
+                            ("console", "Console (pay-as-you-go)")):
+            connected = st[f"{plan}_connected"]
+            dot = f"{GRN}●{RST}" if connected else f"{DIM}○{RST}"
+            current = f" {YL}active{RST}" if plan == active else ""
+            state = f"{DIM}connected{RST}" if connected else f"{DIM}not connected{RST}"
+            lines.append(f"  {dot} {plan:<8}{state}{current}  {DIM}{label}{RST}")
+        lines.append(f"        endpoint {DIM}{st['api_root']}{RST}")
+        lines.append(f"        file     {DIM}{st['env_path']}{RST}")
+        lines.append(f"{DIM}  !opencode list fetches the live catalog for the active plan{RST}")
+        lines.append(f"{DIM}  free-tier chat models are OpenCode-only — other clients get HTTP 403{RST}")
+        if not (st["go_connected"] or st["console_connected"]):
+            lines.append(f"{DIM}  no key yet — run {WB}!opencode{RST}{DIM} to connect one{RST}")
+        else:
+            lines.append(f"{DIM}  !opencode use go|console to switch · !opencode disconnect to remove{RST}")
+        return "\n".join(lines)
+
+    def _opencode_prompt_plan(self) -> str | None:
+        print(f"{ACCENT}  Connect OpenCode{RST}")
+        print(f"{DIM}  Moon can use OpenCode's Go subscription and Console pay-as-you-go models.{RST}")
+        print(f"{WB}  1.{RST} OpenCode Go     {DIM}$10/mo — included usage for coding agents (recommended){RST}")
+        print(f"{WB}  2.{RST} OpenCode Console {DIM}pay-as-you-go — credits billed per token{RST}")
+        if not sys.stdin.isatty():
+            return None
+        try:
+            choice = input(f"{CY}  choose [1]: {RST}").strip().lower() or "1"
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return None
+        if choice in ("1", "go"):
+            return "go"
+        if choice in ("2", "console", "payg", "console payg"):
+            return "console"
+        print(f"{YL}  unknown choice — pick 1 for Go or 2 for Console{RST}")
+        return None
+
+    def _opencode_connect(self, plan: str | None) -> str:
+        import core.opencode as oc
+        plan = (plan or "").strip().lower()
+        if plan not in oc.PLANS:
+            return f"{DIM}  usage: !opencode go|console{RST}"
+        existing = oc.key_for(plan)
+        if existing:
+            other = "console" if plan == "go" else "go"
+            return (f"{GRN}  OpenCode {plan} already connected{RST}\n"
+                    f"{DIM}  !opencode use {plan} if you want it active{RST}\n"
+                    f"{DIM}  !opencode console / !opencode go connect the other key{RST}\n"
+                    f"{DIM}  active plan: {oc.active_plan()} · other: {other}{RST}\n"
+                    f"{DIM}  !opencode disconnect {plan} to replace it{RST}")
+        if plan == "go":
+            print(f"{DIM}  subscribe at https://opencode.ai/console — OpenCode Go{RST}")
+            print(f"{DIM}  Go works from Moon with a stable x-opencode-session header{RST}")
+        else:
+            print(f"{DIM}  add credits at https://opencode.ai/console — Console pay-as-you-go{RST}")
+            print(f"{DIM}  free-tier chat models remain reserved for the OpenCode client{RST}")
+        if not sys.stdin.isatty():
+            return f"{RED}  !opencode needs a terminal — it reads a key from stdin{RST}"
+        import getpass
+        try:
+            key = getpass.getpass(f"{CY}  paste OpenCode {plan} API key (hidden): {RST}").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return f"{DIM}  no key entered — nothing changed{RST}"
+        except Exception:
+            try:
+                key = input(f"{CY}  paste OpenCode {plan} API key: {RST}").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return f"{DIM}  no key entered — nothing changed{RST}"
+            except Exception:
+                print()
+                return f"{DIM}  no key entered — nothing changed{RST}"
+        key = oc.normalize_key(key)
+        if not key:
+            return f"{DIM}  no key entered — nothing changed{RST}"
+        ok, msg = oc.verify_key(plan, key)
+        if not ok:
+            return f"{RED}  key rejected: {msg}{RST} {DIM}— nothing saved{RST}"
+        oc.save_connection(plan, key)
+        self._log_change("connector", f"connected opencode {plan}")
+        tail = f"{DIM}  {msg}{RST}"
+        models, err = oc.list_models(plan, key)
+        if err:
+            return (f"{GRN}  ✓ OpenCode {plan} connected{RST}\n"
+                    f"{DIM}  key saved to {oc.opencode_path()} (chmod 600){RST}\n"
+                    f"{tail}\n"
+                    f"{YL}  couldn't fetch the model list: {err}{RST}\n"
+                    f"{DIM}  try again with !opencode list{RST}")
+        selectable = oc.selectable_models(models, limit=30)
+        register_opencode_models(selectable)
+        return (f"{GRN}  ✓ OpenCode {plan} connected and active{RST}\n"
+                f"{DIM}  key saved to {oc.opencode_path()} (chmod 600){RST}\n"
+                f"{DIM}  {msg}{RST}\n"
+                + oc.format_models(models, plan, limit=30) + "\n"
+                f"{DIM}  Moon sends its own User-Agent and x-opencode-session header, per OpenCode's client rules{RST}")
+
+    def _opencode_list(self) -> str:
+        import core.opencode as oc
+        from ai.router import register_opencode_models
+        plan = oc.active_plan()
+        models, err = oc.list_models()
+        if err:
+            return f"{RED}  ✗ {err}{RST}"
+        selectable = oc.selectable_models(models, limit=30)
+        register_opencode_models(selectable)
+        return f"{DIM}{oc.format_models(models, plan, limit=30)}{RST}"
+
+    def _opencode_use(self, plan: str) -> str:
+        import core.opencode as oc
+        from ai.router import register_opencode_models, _opencode_results
+        if plan not in oc.PLANS:
+            return f"{DIM}  usage: !opencode use go|console{RST}"
+        if oc.set_active_plan(plan):
+            self._log_change("setting", f"opencode plan → {plan}")
+            # oN keys are plan-specific catalog positions. Refresh them so a
+            # switch never leaves Console requests using a Go ordering (or
+            # vice versa).
+            models, err = oc.list_models(plan)
+            if err:
+                _opencode_results.clear()
+                return (f"{GRN}  ✓ OpenCode active plan →{RST} {WB}{plan}{RST}\n"
+                        f"{YL}  couldn't refresh the {plan} catalog: {err}{RST}\n"
+                        f"{DIM}  selection keys were cleared — run !opencode list{RST}")
+            selectable = oc.selectable_models(models, limit=30)
+            register_opencode_models(selectable)
+            return (f"{GRN}  ✓ OpenCode active plan →{RST} {WB}{plan}{RST}\n"
+                    f"{DIM}  catalog refreshed — {len(selectable)} selectable model(s) as o1…{RST}")
+        return f"{RED}  OpenCode {plan} is not connected{RST} {DIM}— run !opencode {plan}{RST}"
+
+    def _opencode_disconnect(self, plan: str = "") -> str:
+        import core.opencode as oc
+        plan = (plan or oc.active_plan()).strip().lower()
+        if plan not in ("go", "console", "all"):
+            return f"{DIM}  usage: !opencode disconnect [go|console|all]{RST}"
+        if oc.remove_connection(None if plan == "all" else plan):
+            from ai.router import _opencode_results
+            _opencode_results.clear()
+            self._log_change("connector", f"disconnected opencode {plan}")
+            return f"{DIM}  OpenCode {plan} disconnected — key(s) removed from {oc.opencode_path()}{RST}"
+        return f"{DIM}  OpenCode {plan} wasn't connected{RST}"
+
+    def _opencode_cmd(self, arg: str = "") -> str:
+        import core.opencode as oc
+        parts = (arg or "").split()
+        sub = parts[0].lower() if parts else ""
+        if not sub or sub == "status":
+            st = oc.status()
+            if not (st["go_connected"] or st["console_connected"]):
+                if not sys.stdin.isatty():
+                    return (f"{RED}  OpenCode isn't connected{RST}\n"
+                            f"{DIM}  run !opencode in a terminal to choose Go or Console and paste a key{RST}")
+                plan = self._opencode_prompt_plan()
+                if not plan:
+                    return f"{DIM}  nothing changed — run !opencode when you're ready{RST}"
+                return self._opencode_connect(plan)
+            return self._opencode_status()
+        if sub in ("go", "console"):
+            return self._opencode_connect(sub)
+        if sub == "use":
+            return self._opencode_use(parts[1] if len(parts) > 1 else "")
+        if sub in ("list", "models", "refresh"):
+            return self._opencode_list()
+        if sub in ("disconnect", "remove"):
+            return self._opencode_disconnect(parts[1] if len(parts) > 1 else "")
+        if sub in ("help", "-h", "--help"):
+            return self._opencode_help()
+        return f"{RED}  unknown !opencode action '{sub}'{RST}\n" + self._opencode_help()
 
     def _git_run(self, *args, timeout=30):
         try:

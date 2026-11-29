@@ -89,6 +89,9 @@ inside the active working folder.
   bring your own OpenAI/Anthropic/Gemini/custom API key
 - **Local models via Ollama** — `!model local` discovers your installed
   models and registers `l1…lN`; no key, $0.00 in `!cost`
+- **OpenCode Go or Console** — `!opencode` connects your OpenCode key,
+  registers the live catalog as `o1…oN`, and switches between Go and
+  pay-as-you-go Console when you have both
 - **MCP-ish plugins** — extra tools from GitHub repos, installed
   disabled and only usable after an explicit `!plugin enable`
 - **GitHub connector** — typed access to issues, PRs, CI runs and releases
@@ -142,9 +145,9 @@ folder. It will:
 - on Termux, request shared-storage access if you haven't granted it yet
   (`termux-setup-storage`) — without this, your projects end up hidden
   inside Termux's private app folder instead of somewhere normal
-- ask for your OpenRouter API key (or you can skip and run `moon setup`
-  later — free models work without payment; get a key at
-  [openrouter.ai/keys](https://openrouter.ai/keys))
+- ask for your OpenRouter API key (or type `opencode` to launch now and
+  connect OpenCode later — free OpenRouter models work without payment;
+  get a key at [openrouter.ai/keys](https://openrouter.ai/keys))
 - add the `moon` and `runm` aliases to your shell config (`moon` starts
   the CLI, `runm` runs the API server directly — see Remote access below)
 
@@ -154,8 +157,9 @@ Then restart your terminal (or `source ~/.bashrc`) and run:
 moon
 ```
 
-If anything looks off, `moon doctor` checks your API key, connection,
-and that all core files are present, and tells you what to fix.
+If anything looks off, `moon doctor` checks your provider configuration
+(OpenRouter or OpenCode), connection, and that all core files are present,
+and tells you what to fix.
 
 ### Moved or re-installing?
 
@@ -245,6 +249,8 @@ Prefix any project path with `@` and Moon reads it as part of the turn:
 | `!connect github` | Connect GitHub (issues, PRs, CI, releases) for this install |
 | `!connectors` | Connector status — what's live and which repo it targets |
 | `!disconnect github` | Remove the stored GitHub token |
+| `!disconnect opencode [go|console|all]` | Remove one or both stored OpenCode keys (default: active plan) |
+| `!opencode` | Connect OpenCode Go / Console; `!opencode list`, `!opencode use go|console`, `!opencode disconnect` |
 | `!pr` | Commit → push → open a PR from the session — one y/N to ship |
 | `!mode [chat\|plan\|build\|review\|auto]` | Pick Moon's role — `auto` (default) routes casual talk to chat and work to build; `plan` never implements, `review` is read-only QA, `chat` is pure conversation; persists until changed |
 | `!security [low\|medium\|high]` | View or change the security mode |
@@ -442,6 +448,42 @@ work. Local models are never offered native tool calling, and the
 If nothing is listening, `!model local` tells you what to start instead
 of hanging.
 
+## OpenCode (Go / Console)
+
+Moon can call OpenCode's models directly from the OpenCode Console APIs.
+One key per plan can be stored, and the two plans can coexist; `!opencode
+use go|console` chooses which one Moon calls. The Go route is for the
+$10/mo Go subscription designed for coding agents; the Console route is
+pay-as-you-go credits billed by OpenCode.
+
+```bash
+!opencode                 # guided connect — asks Go or Console if no key is stored
+!opencode go              # connect a Go key (disconnect first to replace it)
+!opencode console         # connect a Console key
+!opencode list            # fetch the live catalog, register selectable chat models as o1…
+!model o1                 # select a model exactly like any other model
+!opencode use go          # switch plan and refresh o-keys
+!opencode disconnect all  # remove stored OpenCode keys
+```
+
+Credentials live in `config/opencode.env` (in `MOON_HOME` when set),
+git-ignored and chmod 600 — separate from `api_key.env` so either key can
+be rotated without touching the other. Moon identifies itself as
+`mooncode/<version>` and sends a stable `x-opencode-session` header, as
+OpenCode requires for coding-agent traffic. `!cost` treats Go calls as
+$0 marginal token spend (the monthly subscription itself is not itemized);
+Console estimates come from the catalog prices Moon last saw. Moon does
+not track OpenCode's Go usage quotas — check your OpenCode dashboard for
+5-hour / weekly / monthly remaining usage.
+
+**Free models:** OpenCode's free-tier chat models (Big Pickle, DeepSeek
+V4.1 Flash Free, etc.) are reserved for the OpenCode client itself —
+other clients, including Moon, receive HTTP 403 from the server even
+with a valid key. Moon will list them when the server does and report
+the refusal honestly; it cannot unlock them. Go / Console paid models
+(including DeepSeek V4.1 Flash and the Go catalog) work subject to your
+plan's entitlement and privacy settings.
+
 ## Timeouts and streaming
 
 Long file generations on slow free models can take a while. Moon reads
@@ -505,6 +547,7 @@ priority.
 | `ANTHROPIC_API_KEY` | Direct Anthropic models |
 | `GEMINI_API_KEY` | Direct Gemini models |
 | `API_CUSTOM` + `API_CUSTOM_KEY` | Any OpenAI-compatible custom endpoint |
+| `config/opencode.env` | OpenCode Go / Console keys — managed by `!opencode`, not `moon setup` |
 
 ## Plugins (MCP-ish, GitHub-sourced)
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations  # keep PEP 604/585 annotations 3.8-safe
-import sys, os, argparse
+import sys, os, argparse, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config.settings import WORKSPACE_DIR, load_security_mode, _find_or_create_sandbox, storage_reachable, APP_VERSION
@@ -26,37 +26,37 @@ WELCOME_EXAMPLES = (
 REQUIRED_PACKAGES = []  # Moon uses only stdlib — no pip packages required
 
 # ── Core files that must exist for Moon to function ─────────────────────────────
-CORE_FILES = [
-    "main.py",
-    "ai/__init__.py",
-    "ai/assistant.py",
-    "ai/router.py",
-    "ai/openrouter_client.py",
-    "ai/fusion.py",
-    "ai/browser.py",
-    "core/__init__.py",
-    "core/context_engine.py",
-    "core/file_manager.py",
-    "core/storage_backend.py",
-    "core/local_backend.py",
-    "core/project_scanner.py",
-    "core/analyser.py",
-    "core/cost_tracker.py",
-    "core/git_context.py",
-    "core/test_runner.py",
-    "core/web_fetch.py",
-    "core/session_store.py",
-    "core/theme.py",
-    "core/sanitize.py",
-    "config/__init__.py",
-    "config/settings.py",
-]
+def _runtime_files() -> list[str]:
+    """Every runtime Python module Moon ships, relative to the install root.
+
+    Generated from the tree so doctor cannot go green when a newly added
+    module is missing from an installation."""
+    root = os.path.dirname(os.path.abspath(__file__))
+    files = ["main.py", "api_server.py", "telegram_bot.py"]
+    for dirname in ("ai", "core", "config"):
+        base = os.path.join(root, dirname)
+        for name in sorted(os.listdir(base)):
+            if name.endswith(".py"):
+                files.append(f"{dirname}/{name}")
+    return files
+
+
+CORE_FILES = _runtime_files()
+
+
+def _opencode_ready() -> bool:
+    try:
+        from core.opencode import status
+        st = status()
+        return bool(st.get("go_connected") or st.get("console_connected"))
+    except Exception:
+        return False
 
 
 def explain_error(exc: BaseException) -> str:
     """Turn common API failures into a next step a new user can actually take."""
     if isinstance(exc, PermissionError):
-        return "the key was rejected — re-run `moon setup` with a valid OpenRouter key"
+        return "the provider rejected the key — re-check the active provider (`moon setup` for OpenRouter, `!opencode` for OpenCode)"
     if isinstance(exc, ConnectionError):
         return "no internet — check your connection and try again"
     if isinstance(exc, ModelUnavailableError):
@@ -82,7 +82,7 @@ def normalize_api_key(raw: str) -> str:
 def parse_args():
     p = argparse.ArgumentParser(
         prog="moon",
-        description="Moon — AI Terminal IDE powered by OpenRouter",
+        description="Moon — AI Terminal IDE powered by OpenRouter or OpenCode",
     )
     p.add_argument("--workspace", "-w", default=None,
                     help="Override workspace dir (bypasses security-mode sandboxing)")
@@ -197,14 +197,33 @@ def run_setup():
             print(f"{RED}  ✗ Connection failed: {msg}{RST}")
             print(f"{DIM}  Let's reconfigure your API key.{RST}\n")
 
-    # Ask for API key
-    print(f"{WB}  Get your free API key at: {CY}https://openrouter.ai/keys{RST}")
+    # OpenCode-only installs are valid. Ask anyway so `moon setup` can also add
+    # an OpenRouter key later; Enter keeps the existing OpenCode configuration.
+    opencode_ready = _opencode_ready()
+    if opencode_ready:
+        print(f"{GRN}  ✓ OpenCode is already configured{RST}")
+        print(f"{DIM}  Press Enter to keep it, or paste an OpenRouter key to add that too.{RST}")
+    else:
+        print(f"{WB}  Get your free API key at: {CY}https://openrouter.ai/keys{RST}")
+        print(f"{DIM}  Prefer OpenCode? Type {WB}opencode{RST}{DIM} — launch now, then run {WB}!opencode{RST}")
     print()
     try:
-        api_key = input(f"{CY}  Enter your OpenRouter API key: {RST}").strip()
+        api_key = input(f"{CY}  Enter your OpenRouter API key (or 'opencode'): {RST}").strip()
     except (KeyboardInterrupt, EOFError):
         print(f"\n{DIM}  Setup cancelled.{RST}")
         sys.exit(0)
+    if opencode_ready and not api_key:
+        mark_setup_complete()
+        print(f"{GRN}  ✓ Setup complete with OpenCode{RST} {DIM}— use !opencode list and !model o1.{RST}\n")
+        return
+    if api_key.lower() in ("opencode", "open code", "skip"):
+        mark_setup_complete()
+        if opencode_ready:
+            print(f"{GRN}  ✓ Setup complete with OpenCode{RST} {DIM}— use !opencode list and !model o1.{RST}\n")
+        else:
+            print(f"{GRN}  ✓ OpenCode path selected{RST}")
+            print(f"{DIM}  Launch Moon, run {WB}!opencode{RST}{DIM} to choose Go or Console, then {WB}!model o1{RST}{DIM}.{RST}\n")
+        return
 
     api_key = normalize_api_key(api_key)
     if not api_key:
@@ -256,17 +275,20 @@ def run_doctor():
     moon_root = os.path.dirname(os.path.abspath(__file__))
     all_ok = True
 
-    # 1. API key check
+    # 1. API key check — OpenRouter or an OpenCode connection
     _load_env_file()
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
+    opencode_ready = _opencode_ready()
     if api_key and api_key != "your_openrouter_api_key_here":
         print(f"  {GRN}✓{RST} {WB}API key{RST} {DIM}— OPENROUTER_API_KEY is set{RST}")
+    elif opencode_ready:
+        print(f"  {GRN}✓{RST} {WB}Provider{RST} {DIM}— OpenCode is configured (OpenRouter not required){RST}")
     else:
-        print(f"  {RED}✗{RST} {WB}API key{RST} {DIM}— OPENROUTER_API_KEY not set{RST}")
-        print(f"    {DIM}run: moon setup{RST}")
+        print(f"  {RED}✗{RST} {WB}Provider{RST} {DIM}— OPENROUTER_API_KEY not set and OpenCode not connected{RST}")
+        print(f"    {DIM}run: moon setup, or connect OpenCode with !opencode{RST}")
         all_ok = False
 
-    # 2. Connection check (only if key exists)
+    # 2. Connection check (OpenRouter only; OpenCode has !opencode status)
     if api_key and api_key != "your_openrouter_api_key_here":
         print(f"  {DIM}· testing OpenRouter connection...{RST}", end="", flush=True)
         ok, msg = test_connection()
@@ -275,8 +297,10 @@ def run_doctor():
         else:
             print(f"\r  {RED}✗{RST} {WB}Connection{RST} {DIM}— {msg}{RST}")
             all_ok = False
+    elif opencode_ready:
+        print(f"  {GRN}✓{RST} {WB}Connection{RST} {DIM}— skipped (OpenCode configured; run !opencode status inside Moon){RST}")
     else:
-        print(f"  {RED}✗{RST} {WB}Connection{RST} {DIM}— skipped (no API key){RST}")
+        print(f"  {RED}✗{RST} {WB}Connection{RST} {DIM}— skipped (no provider configured){RST}")
         all_ok = False
 
     # 3. Python packages check

@@ -4,8 +4,9 @@ sync — replace a Moon install with the contents of another folder, safely.
 The old `!sync` ran `rsync -a --delete src/ ~/moon/`. Because rsync --delete
 removes everything in the destination that the source lacks, and the source
 (a zip, a git clone) never contains your gitignored runtime state, every sync
-deleted config/api_key.env, config/api_secret.txt, config/session.db, your
-workspace/ and moon-prj/ projects. The fallback path (rmtree + copytree) was
+deleted config/api_key.env, config/api_secret.txt, config/connectors.env,
+config/opencode.env, config/session.db, your workspace/ and moon-prj/
+projects. The fallback path (rmtree + copytree) was
 worse, and the single backup was deleted before the next one was made.
 
 `sync_tree` is a pure-Python mirror (no rsync needed) that never deletes and
@@ -25,7 +26,8 @@ PROTECTED = (
     ".git", ".env", ".venv", "venv",
     "workspace", "moon-prj",
     "worker/node_modules", "worker/.wrangler",
-    "config/api_key.env", "config/api_secret.txt",
+    "config/api_key.env", "config/.api_key.env.*", "config/api_secret.txt",
+    "config/connectors.env", "config/opencode.env", "config/.opencode.env.*",
     "config/security_mode.txt", "config/session.db*",
 )
 IGNORED_DIRS = {"__pycache__"}

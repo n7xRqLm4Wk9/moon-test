@@ -3,6 +3,7 @@ import contextlib
 import io
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import mock_open, patch
 
@@ -86,6 +87,33 @@ class TestSetupCompletion(unittest.TestCase):
              patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
             main.run_setup()
         self.assertIn("doesn't look like an OpenRouter key", warned.getvalue())
+
+    def test_setup_completes_with_opencode_without_openrouter(self):
+        import core.opencode as oc
+        store = FakeStore()
+        with tempfile.TemporaryDirectory() as home:
+            with contextlib.redirect_stdout(io.StringIO()) as out, \
+                 patch.object(main, "SessionStore", lambda: store), \
+                 patch.object(main, "_load_env_file"), \
+                 patch.dict(os.environ, {"MOON_HOME": home, "OPENROUTER_API_KEY": ""}), \
+                 patch("builtins.input", return_value=""):
+                oc.save_connection("go", "oc_sk_go_secret")
+                main.run_setup()
+        self.assertIs(store.get_setting("setup_complete"), True)
+        self.assertIn("OpenCode is already configured", out.getvalue())
+        self.assertIn("Setup complete with OpenCode", out.getvalue())
+
+    def test_setup_opencode_choice_does_not_ask_for_openrouter_key(self):
+        store = FakeStore()
+        with tempfile.TemporaryDirectory() as home:
+            with contextlib.redirect_stdout(io.StringIO()) as out, \
+                 patch.object(main, "SessionStore", lambda: store), \
+                 patch.object(main, "_load_env_file"), \
+                 patch.dict(os.environ, {"MOON_HOME": home, "OPENROUTER_API_KEY": ""}), \
+                 patch("builtins.input", return_value="opencode"):
+                main.run_setup()
+        self.assertIs(store.get_setting("setup_complete"), True)
+        self.assertIn("OpenCode path selected", out.getvalue())
 
     def test_older_installs_with_local_state_skip_setup(self):
         store = FakeStore()

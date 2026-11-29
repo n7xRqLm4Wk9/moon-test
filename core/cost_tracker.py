@@ -110,8 +110,24 @@ class CostTracker:
         output_tok  = estimate_tokens(response)
         total_tok   = input_tok + output_tok
 
-        if self._model.startswith(("ollama/", "local/")):
+        mid = self._model.lower()
+        if mid.startswith(("ollama/", "local/")):
             rate    = 0.0   # local models cost electricity, not tokens
+        elif mid.startswith("opencode/"):
+            # Go is a subscription ($0 marginal per call). Console pricing
+            # comes from the last model-list Moon saw; fall back to the
+            # generic table only when no plan/price information exists.
+            try:
+                from core.opencode import cost_rate_for
+                rate = cost_rate_for(self._model)
+            except Exception:
+                rate = None
+            if rate is None:
+                free = (mid.endswith("-free") or mid.endswith(":free") or
+                        any(name in mid for name in ("big-pickle", "beam-free",
+                                                     "iceman-free", "hy4-flash-free",
+                                                     "jev-1.13-free")))
+                rate = 0.0 if free else MODEL_COSTS.get(self._model, 1.0)
         else:
             rate    = MODEL_COSTS.get(self._model, 1.0)
         cost        = (total_tok / 1_000_000) * rate

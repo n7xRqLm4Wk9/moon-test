@@ -75,6 +75,10 @@ def _write_env(env: dict, path: str) -> None:
             lines.append(f'{k}="{env[k]}"')
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
+        try:
+            os.fchmod(fd, 0o600)
+        except (AttributeError, OSError):
+            pass
         os.write(fd, ("\n".join(lines) + "\n").encode("utf-8"))
     finally:
         os.close(fd)

@@ -69,6 +69,7 @@
         <a href="#install">Install &amp; platforms</a>
         <a href="#security">Security modes</a>
         <a href="#local-models">Local models (Ollama)</a>
+        <a href="#opencode">OpenCode (Go / Console)</a>
         <a href="#plugins">Plugins</a>
         <a href="#connectors">Connectors (GitHub)</a>
         <a href="#custom-commands">Custom commands</a>
@@ -167,7 +168,7 @@ curl -LO https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.4.1.zip
 unzip v2.4.1.zip && cd moon-test-2.4.1
 # 2. install
 ./install.sh</code></pre>
-          <p>The installer will: install Python if missing → on Termux, offer shared-storage access → ask for your OpenRouter API key (skip with <code>moon setup</code> later; free models work without payment — get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>) → add <code>moon</code> and <code>runm</code> aliases to your shell config.</p>
+          <p>The installer will: install Python if missing → on Termux, offer shared-storage access → ask for your OpenRouter API key — type <code>opencode</code> instead to launch now and connect Go or Console later (free OpenRouter models work without payment — get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>) → add <code>moon</code> and <code>runm</code> aliases to your shell config.</p>
           <pre class="docs-pre"><code># 3. restart your shell (or: source ~/.bashrc), then
 moon
 # anything off?
@@ -206,6 +207,24 @@ moon
 !model local          # discovers installed models, registers l1…lN
 !model l2             # select one, exactly like any other model</code></pre>
           <p>Set <code>MOON_OLLAMA_URL</code> to point at another host (default <code>http://localhost:11434</code>); a bare host or an <code>/v1</code>-suffixed base both work — e.g. a laptop on your Wi-Fi. Local models are never offered native tool calling, and the <code>l*</code> keys are volatile: they never become your saved default. If nothing is listening, <code>!model local</code> tells you what to start instead of hanging.</p>
+        </section>
+
+        <section id="opencode" class="docs-section reveal">
+          <h2>OpenCode (Go / Console)</h2>
+          <p>Moon can call OpenCode's models through the Console APIs. One Go key and one Console pay-as-you-go key can be stored side by side; <code>!opencode use go|console</code> picks which one Moon calls and refreshes the o1… catalog.</p>
+          <pre class="docs-pre"><code>!opencode             # connect (asks Go or Console when no key is stored)
+!opencode go         # connect a Go subscription key
+!opencode console    # connect a Console pay-as-you-go key
+!opencode list       # fetch the live catalog and register selectable models as o1…
+!model o1            # select a model, exactly like any other model
+!opencode use go     # switch plan and refresh o-keys</code></pre>
+          <ul>
+            <li><strong>Two plans, one command.</strong> Go is the $10/mo subscription OpenCode offers coding agents; Console is pay-as-you-go credits billed per token. Moon sends <code>mooncode/&lt;version&gt;</code> and a stable <code>x-opencode-session</code> header, as Go requires. Moon keeps a separate session header per conversation.</li>
+            <li><strong>Credentials stay in Moon.</strong> <code>config/opencode.env</code> in <code>MOON_HOME</code> — git-ignored, chmod 600, written atomically, separate from <code>api_key.env</code>. Service-account Console keys need Models › Read for the live list.</li>
+            <li><strong>Costs are honest.</strong> <code>!cost</code> treats Go as $0 marginal token spend (the subscription itself is not itemized) and estimates Console from catalog prices Moon last saw. Go's 5-hour / weekly / monthly usage quotas are not tracked by Moon.</li>
+            <li><strong>Selection is normal.</strong> <code>!opencode list</code> registers up to 30 chat models Moon can call as <code>o1…oN</code>; <code>!model oN</code> selects them. The keys are volatile and never persisted as your default model; <code>!opencode use</code> refreshes them for the newly active plan.</li>
+            <li><strong>Free models are not unlocked by a key.</strong> OpenCode's free-tier chat models (Big Pickle, DeepSeek V4.1 Flash Free, etc.) are reserved for the OpenCode client; other clients — including Moon — get HTTP 403. Moon shows them for awareness but never assigns them selection keys. Go / Console paid models work under your plan's entitlement and privacy settings.</li>
+          </ul>
         </section>
 
         <section id="plugins" class="docs-section reveal">
@@ -291,6 +310,7 @@ Focus on correctness and secrets.</code></pre>
             <div class="command-line"><span class="cmd">!undo</span><span>revert the last AI changes</span></div>
             <div class="command-line"><span class="cmd">!model</span><span>switch model mid-session</span></div>
             <div class="command-line"><span class="cmd">!model local</span><span>discover Ollama models, register l1…lN — no key, $0</span></div>
+            <div class="command-line"><span class="cmd">!opencode</span><span>connect OpenCode Go or Console — then !opencode list → !model oN</span></div>
             <div class="command-line"><span class="cmd">!plugin &lt;list|install|enable|disable|remove|info&gt;</span><span>MCP-ish tools from GitHub — off until you enable them</span></div>
             <div class="command-line"><span class="cmd">!connect github</span><span>typed GitHub access — issues, PRs, CI, releases; writes ask y/N</span></div>
             <div class="command-line"><span class="cmd">!connectors</span><span>connector status — connected account, target repo, live tools</span></div>
@@ -328,8 +348,8 @@ Focus on correctness and secrets.</code></pre>
         <section id="troubleshooting" class="docs-section reveal">
           <h2>Troubleshooting</h2>
           <ul>
-            <li><strong><code>moon doctor</code> first.</strong> Checks your API key, OpenRouter connectivity, and that all core files exist — then tells you what to fix.</li>
-            <li><strong>“API key required”</strong> — get a free key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>, then <code>moon setup</code>.</li>
+            <li><strong><code>moon doctor</code> first.</strong> Checks provider configuration (OpenRouter or OpenCode), OpenRouter connectivity when configured, and that all core files exist — then tells you what to fix.</li>
+            <li><strong>“API key required”</strong> — get a free OpenRouter key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>, then <code>moon setup</code>; or run <code>moon setup</code>, type <code>opencode</code>, and connect Go or Console with <code>!opencode</code>.</li>
             <li><strong>Projects land inside Moon’s folder</strong> — you skipped storage access. Re-run <code>./install.sh</code> or <code>termux-setup-storage</code> on Termux.</li>
             <li><strong><code>!security</code> “didn’t change anything”</strong> — modes apply after a restart. Exit and launch <code>moon</code> again.</li>
             <li><strong>A build takes forever and gets killed</strong> — Gradle/Maven projects get much longer timeouts automatically; if yours still hits the cap, run it via a focused <code>!folder</code> so Moon sees less noise.</li>

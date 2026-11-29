@@ -145,6 +145,10 @@ class PerformUpdateTests(unittest.TestCase):
             f.write("# old moon\n")
         with open(os.path.join(self.root, "config", "api_key.env"), "w") as f:
             f.write('OPENROUTER_API_KEY="sk-or-secret"\n')
+        with open(os.path.join(self.root, "config", "connectors.env"), "w") as f:
+            f.write('GITHUB_TOKEN="ghp-local"\n')
+        with open(os.path.join(self.root, "config", "opencode.env"), "w") as f:
+            f.write('OPENCODE_GO_API_KEY="oc-local"\n')
         with open(os.path.join(self.root, "logs", "keep.log"), "w") as f:
             f.write("history\n")
         self.patch = mock.patch.object(updater, "MOON_ROOT", self.root)
@@ -154,6 +158,8 @@ class PerformUpdateTests(unittest.TestCase):
         return make_release_zip({
             "moon-test-2.1.0/main.py": "# new moon\n",
             "moon-test-2.1.0/config/api_key.env": "OPENROUTER_API_KEY=\"sk-or-SHOULD-NOT-WIN\"\n",
+            "moon-test-2.1.0/config/connectors.env": "GITHUB_TOKEN=ghp_SHOULD_NOT_WIN\n",
+            "moon-test-2.1.0/config/opencode.env": "OPENCODE_GO_API_KEY=oc_SHOULD_NOT_WIN\n",
             "moon-test-2.1.0/config/settings.py": "X = 1\n",
             "moon-test-2.1.0/core/updater.py": "# new\n",
             "moon-test-2.1.0/logs/evil.log": "nope\n",
@@ -169,6 +175,10 @@ class PerformUpdateTests(unittest.TestCase):
             self.assertEqual(f.read(), "# new moon\n")
         with open(os.path.join(self.root, "config", "api_key.env")) as f:
             self.assertIn("sk-or-secret", f.read())  # local token survives
+        with open(os.path.join(self.root, "config", "connectors.env")) as f:
+            self.assertIn("ghp-local", f.read())
+        with open(os.path.join(self.root, "config", "opencode.env")) as f:
+            self.assertIn("oc-local", f.read())
         with open(os.path.join(self.root, "logs", "keep.log")) as f:
             self.assertIn("history", f.read())       # changelog survives
         self.assertFalse(os.path.exists(os.path.join(self.root, "logs", "evil.log")))
