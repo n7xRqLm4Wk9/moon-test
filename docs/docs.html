@@ -59,6 +59,7 @@
         <a href="#modes">Agent modes (!mode)</a>
         <a href="#local-models">Local models (Ollama)</a>
         <a href="#plugins">Plugins</a>
+        <a href="#custom-commands">Custom commands</a>
         <a href="#attachments">Attachments (@)</a>
         <a href="#install">Install &amp; platforms</a>
         <a href="#security">Security modes</a>
@@ -82,6 +83,7 @@
             <li><strong>Release integrity, end to end.</strong> The updater and both launchers verify the release ZIP against <code>SHA256SUMS</code> before installing — GitHub hosts only, ETag-aware, fail-closed. A mismatch is a refusal, never an install.</li>
             <li><strong>Local models, first-class.</strong> <code>!model local</code> discovers your Ollama models (via <code>MOON_OLLAMA_URL</code>, default <code>localhost:11434</code>) and registers them as <code>l1…lN</code> — same REPL, same protocols, no API key, always <code>$0.00</code>. See <a href="#local-models">Local models</a>.</li>
             <li><strong>MCP-ish plugins.</strong> Tools from GitHub repos shipping a <code>moon-plugin.json</code> — installed disabled, enabled only via an explicit <code>!plugin enable</code>; argv subprocess, scrubbed environment, 1–60s timeout, 8 KB output cap. See <a href="#plugins">Plugins</a>.</li>
+            <li><strong>Your own slash commands.</strong> <code>.moon/commands/&lt;name&gt;.md</code> (project) or <code>&lt;MOON_HOME&gt;/commands/</code> (user-global) with <code>$ARGUMENTS</code> — a prompt template, never shell; every guard still applies. Built-ins win name collisions. Plus <code>!compact [focus]</code> (fold the history into the session digest on demand) and <code>!retry [model]</code> (re-run the last turn, optional model pin). See <a href="#custom-commands">Custom commands</a>.</li>
           </ul>
           <h3>Earlier in 2.3.0</h3>
           <ul>
@@ -267,6 +269,24 @@ moon
           </ul>
         </section>
 
+        <section id="custom-commands" class="docs-section reveal in">
+          <h2>Custom slash commands</h2>
+          <p>Your own <code>!&lt;name&gt;</code> commands — markdown prompt templates, in the spirit of Claude Code's custom commands. Put them in <code>.moon/commands/&lt;name&gt;.md</code> (project) or <code>&lt;MOON_HOME&gt;/commands/&lt;name&gt;.md</code> (user-global):</p>
+          <pre class="docs-pre"><code>&lt;!-- .moon/commands/review-pr.md --&gt;
+Review the current diff for $ARGUMENTS.
+Focus on correctness and secrets.</code></pre>
+          <pre class="docs-pre"><code>!review-pr the auth module</code></pre>
+          <p><code>$ARGUMENTS</code> expands to whatever follows the command; with no placeholder, the arguments are appended. Fail-closed by design:</p>
+          <ul>
+            <li>A command is a <strong>prompt, never shell</strong> — it cannot run commands or read files by itself, and the turn it produces goes through every ordinary gate (roles, guards, autorun, working folder).</li>
+            <li><strong>Built-ins always win</strong> a name collision; project beats user-global.</li>
+            <li>Names must match <code>[a-z][a-z0-9_-]{0,39}</code>; files capped at 8 KB; symlinks escaping the commands directory are ignored.</li>
+            <li>Listed under CUSTOM COMMANDS in <code>!help all</code>.</li>
+            <li><code>@-mentions inside the <code>.md</code> body are literal; <code>@-mentions in the arguments attach normally.</li>
+          </ul>
+          <p>Two new session commands join them: <code>!compact [focus]</code> folds the whole conversation into the digest right now (with an optional keep-hint), and <code>!retry [model]</code> re-runs the last turn — a model key pins that re-run to the turn only, then your previous selection is restored.</p>
+        </section>
+
         <section id="commands" class="docs-section reveal in">
           <h2>Command reference</h2>
           <p>Plain English first — commands are optional power-ups, each one <code>!</code> away:</p>
@@ -279,6 +299,8 @@ moon
             <div class="command-line"><span class="cmd">!model</span><span>switch model mid-session</span></div>
             <div class="command-line"><span class="cmd">!model local</span><span>discover Ollama models, register l1…lN — no key, $0</span></div>
             <div class="command-line"><span class="cmd">!plugin &lt;list|install|enable|disable|remove|info&gt;</span><span>MCP-ish tools from GitHub — off until you enable them</span></div>
+            <div class="command-line"><span class="cmd">!compact [focus]</span><span>fold the conversation into the session digest now</span></div>
+            <div class="command-line"><span class="cmd">!retry [model]</span><span>re-run the last turn (model pin for that turn only)</span></div>
             <div class="command-line"><span class="cmd">!mode [chat|plan|build|review|auto]</span><span>pick Moon's role — chat · plan (never silently implements) · build · review (read-only QA) · auto routing; persists until changed</span></div>
             <div class="command-line"><span class="cmd">!security low|medium|high</span><span>device access level (restart to apply)</span></div>
             <div class="command-line"><span class="cmd">!websearch</span><span>let the model search the web (small OpenRouter cost, off by default)</span></div>

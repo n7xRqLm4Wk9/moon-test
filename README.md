@@ -227,6 +227,8 @@ Prefix any project path with `@` and Moon reads it as part of the turn:
 | `!websearch true/false` | Toggle model-driven live web search (**costs credits**) |
 | `!fusion <on\|off\|auto\|planner <k>\|executor <k>\|status>` | Multi-model planner/executor mode |
 | `!plugin <list\|install <owner/repo>\|enable <name>\|disable <name>\|remove <name>\|info <name>>` | MCP-ish plugins from GitHub — installed disabled, opt-in |
+| `!compact [focus]` | Fold the conversation into the session digest now (optional keep-hint) |
+| `!retry [model]` | Re-run the last turn — model key pins the re-run to that turn only |
 | `!mode [chat\|plan\|build\|review\|auto]` | Pick Moon's role — `auto` (default) routes casual talk to chat and work to build; `plan` never implements, `review` is read-only QA, `chat` is pure conversation; persists until changed |
 | `!security [low\|medium\|high]` | View or change the security mode |
 | `!clear` | Clear conversation history |
@@ -519,6 +521,38 @@ The rules, fail-closed by design:
   plus a per-tool timeout (1–60 s) and an 8 KB output cap.
 - **Read-only roles can't run plugin tools either** — CHAT/PLAN/REVIEW
   see them as blocked, same as core writing tools.
+
+## Custom slash commands
+
+Your own `!<name>` commands — markdown prompt templates, inspired by
+Claude Code's custom commands. Put them in `.moon/commands/<name>.md`
+(project, shared with the repo) or `<MOON_HOME>/commands/<name>.md`
+(user-global):
+
+```markdown
+<!-- .moon/commands/review-pr.md -->
+Review the current diff for $ARGUMENTS.
+Focus on correctness and secrets.
+```
+
+```
+!review-pr the auth module
+```
+
+`$ARGUMENTS` expands to whatever follows the command; with no
+placeholder, the arguments are appended. Rules, fail-closed:
+
+- A command is a **prompt**, never shell — it can't run commands, can't
+  read files on its own, and the turn it produces goes through every
+  ordinary gate (roles, guards, autorun, working folder).
+- **Built-ins always win** a name collision; project beats user-global.
+- Names must match `[a-z][a-z0-9_-]{0,39}`; files are capped at 8 KB;
+  symlinks escaping the commands directory are ignored.
+- Listed under CUSTOM COMMANDS in `!help all`. `!compact` and `!retry`
+  round out the session commands: fold the conversation into the digest
+  on demand (with an optional keep-hint), and re-run the last turn.
+- `@-mentions inside the `.md` body are literal text; `@-mentions in the
+  arguments attach normally.
 
 ## Development
 
