@@ -10,6 +10,14 @@ import sys
 import unittest
 
 def main() -> int:
+    # CI pipes stdout; on Windows the pipe may be cp1252 with strict errors,
+    # and any non-ASCII byte in a traceback would crash the reporter itself
+    # before it can print the ::error:: lines. Force UTF-8 with replacement.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     loader = unittest.TestLoader()
     suite = loader.discover("tests")
     runner = unittest.TextTestRunner(verbosity=1)
