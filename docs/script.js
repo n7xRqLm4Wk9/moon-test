@@ -1,6 +1,7 @@
 /* Moon landing page — dependency-free interactions. */
 (() => {
   'use strict';
+  document.documentElement.classList.add('js');
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* ── Reveal on scroll ─────────────────────────────────────────── */
@@ -258,7 +259,7 @@
   /* ── Copy install command ─────────────────────────────────────── */
   const copyBtn = document.getElementById('copyCmd');
   if (copyBtn) {
-    const command = 'git clone https://github.com/n7xRqLm4Wk9/moon-test.git && cd moon-test && ./install.sh';
+    const command = 'npm install -g mooncode';
     copyBtn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(command);

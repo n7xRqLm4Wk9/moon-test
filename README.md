@@ -1,6 +1,6 @@
 # Moon
 
-A terminal AI coding assistant for Termux on Android. Chat in plain
+A terminal AI coding assistant for Android (Termux) and Linux. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
@@ -373,8 +373,8 @@ Run `!security` to see your current mode, or `!security <mode>` to switch
 > medium/high, anything outside the workspace is refused, as are constructs
 > that can't be checked in advance (`$(…)`, backticks, `eval`, piping into
 > `sh`). This catches mistakes and obvious tricks — it is **not** a sandbox:
-> a script the AI writes and then runs (`python app.py`) can do anything Termux
-> can. For untrusted input, use `high` mode and read each command.
+> a script the AI writes and then runs (`python app.py`) can do anything your
+> shell can. For untrusted input, use `high` mode and read each command.
 
 ## Search & web access
 

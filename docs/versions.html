@@ -9,9 +9,9 @@
   <meta property="og:title" content="Moon — Versions &amp; Downloads">
   <meta property="og:description" content="Download Moon v2.4.0, v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
   <meta property="og:type" content="article">
-  <meta property="og:url" content="https://n7xrqlm4wk9.github.io/moon-test/versions.html">
-  <meta property="og:image" content="https://n7xrqlm4wk9.github.io/moon-test/og.jpg">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060607'/%3E%3Cpath d='M41 10a24 24 0 1 0 13 38A21 21 0 0 1 41 10Z' fill='%23f5f5f5'/%3E%3C/svg%3E">
+  <meta property="og:url" content="https://n7xRqLm4Wk9.github.io/moon-test/versions.html">
+  <meta property="og:image" content="https://n7xRqLm4Wk9.github.io/moon-test/og.jpg">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060607'/%3E%3Cg transform='scale(2)'%3E%3Cpath d='M22.6 3.2A15 15 0 1 0 29 24.4 12.6 12.6 0 0 1 22.6 3.2Z' fill='%23f5f5f5'/%3E%3C/g%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -47,14 +47,14 @@
 
   <main class="docs-main">
     <div class="container docs-hero">
-      <p class="kicker reveal in"><span class="kicker-num">⇓</span>VERSIONS</p>
+      <p class="kicker reveal"><span class="kicker-num">⇓</span>VERSIONS</p>
       <h1 class="docs-title">Every release,<br><span class="grad">one place.</span></h1>
-      <p class="lede">Current release up top, everything older collapsed below — tap any release to see its notes, downloads and what changed.</p>
+      <p class="lede">Current release up top, everything older collapsed below — tap any release to see its notes, downloads and what changed. On Termux &amp; Linux, <code>npm install -g mooncode</code> is the fastest way in; the launcher fetches the verified release at every run.</p>
     </div>
 
     <div class="container version-list">
 
-      <article class="version-card version-latest reveal in" id="v240">
+      <article class="version-card version-latest reveal" id="v240">
         <div class="version-head">
           <div>
             <p class="version-number">v2.4.0</p>
@@ -108,7 +108,7 @@
         </details>
       </article>
 
-      <details class="version-card version-collapse" id="v230">
+      <details class="version-card version-collapse reveal" id="v230">
         <summary class="version-summary">
           <span class="version-number">v2.3.0</span>
           <span class="pill pill-warn">PREVIOUS</span>
@@ -160,7 +160,7 @@
         </div>
       </details>
 
-      <details class="version-card version-collapse" id="v223">
+      <details class="version-card version-collapse reveal" id="v223">
         <summary class="version-summary">
           <span class="version-number">v2.2.3</span>
           <span class="pill pill-warn">PREVIOUS</span>
@@ -208,7 +208,7 @@
         </div>
       </details>
 
-      <details class="version-card version-collapse" id="v222">
+      <details class="version-card version-collapse reveal" id="v222">
         <summary class="version-summary">
           <span class="version-number">v2.2.2</span>
           <span class="pill pill-warn">PREVIOUS</span>
@@ -253,7 +253,7 @@
               </div>
       </details>
 
-      <details class="version-card version-collapse" id="v221">
+      <details class="version-card version-collapse reveal" id="v221">
         <summary class="version-summary">
           <span class="version-number">v2.2.1</span>
           <span class="pill pill-warn">PREVIOUS</span>
@@ -294,7 +294,7 @@
               </div>
       </details>
 
-      <details class="version-card version-collapse" id="v220">
+      <details class="version-card version-collapse reveal" id="v220">
         <summary class="version-summary">
           <span class="version-number">v2.2.0</span>
           <span class="pill pill-warn">PREVIOUS</span>
@@ -340,7 +340,7 @@
               </div>
       </details>
 
-      <details class="version-card version-collapse" id="v210">
+      <details class="version-card version-collapse reveal" id="v210">
         <summary class="version-summary">
           <span class="version-number">v2.1.0</span>
           <span class="pill pill-warn">PREVIOUS</span>
@@ -386,7 +386,7 @@
               </div>
       </details>
 
-      <details class="version-card version-collapse" id="v200">
+      <details class="version-card version-collapse reveal" id="v200">
         <summary class="version-summary">
           <span class="version-number">v2.0.0</span>
           <span class="pill pill-warn">PREVIOUS</span>
@@ -438,8 +438,8 @@
 
   <footer>
     <div class="container foot-inner">
-      <a class="brand" href="index.html"><span class="brand-name">MOON</span></a>
-      <p>Open source · MIT · Built for Termux</p>
+      <a class="brand" href="index.html" aria-label="Moon home"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><path d="M22.6 3.2A15 15 0 1 0 29 24.4 12.6 12.6 0 0 1 22.6 3.2Z" fill="#f5f5f5"/></svg><span class="brand-name">MOON</span></a>
+      <p>Open source · MIT · Built for Termux &amp; Linux</p>
       <div class="foot-links">
         <a href="index.html">Home</a>
         <a href="docs.html">Docs</a>

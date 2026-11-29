@@ -7,11 +7,11 @@
   <meta name="description" content="Moon documentation: what's new, per-platform install (Termux, Linux, macOS, Windows Terminal, A-Shell), security modes, commands, change log and ZIP download.">
   <meta name="theme-color" content="#060607">
   <meta property="og:title" content="Moon — Documentation">
-  <meta property="og:description" content="Everything about Moon: install on Termux, Linux, macOS, Windows Terminal and A-Shell; security modes; commands; change log; downloads.">
+  <meta property="og:description" content="Everything about Moon: one-command launcher install (Termux &amp; Linux), security modes, commands, change log; downloads.">
   <meta property="og:type" content="article">
-  <meta property="og:url" content="https://n7xrqlm4wk9.github.io/moon-test/docs.html">
-  <meta property="og:image" content="https://n7xrqlm4wk9.github.io/moon-test/og.jpg">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060607'/%3E%3Cpath d='M41 10a24 24 0 1 0 13 38A21 21 0 0 1 41 10Z' fill='%23f5f5f5'/%3E%3C/svg%3E">
+  <meta property="og:url" content="https://n7xRqLm4Wk9.github.io/moon-test/docs.html">
+  <meta property="og:image" content="https://n7xRqLm4Wk9.github.io/moon-test/og.jpg">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060607'/%3E%3Cg transform='scale(2)'%3E%3Cpath d='M22.6 3.2A15 15 0 1 0 29 24.4 12.6 12.6 0 0 1 22.6 3.2Z' fill='%23f5f5f5'/%3E%3C/g%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -47,7 +47,7 @@
 
   <main class="docs-main">
     <div class="container docs-hero">
-      <p class="kicker reveal in"><span class="kicker-num">DOCS</span>DOCUMENTATION</p>
+      <p class="kicker reveal"><span class="kicker-num">DOCS</span>DOCUMENTATION</p>
       <h1 class="docs-title">Moon <span class="grad">docs</span></h1>
       <p class="lede">An open-source AI terminal IDE. Plain English in — verified files out, with a receipt for everything. This page documents the current release. Looking for a specific version? <a href="versions.html" class="inline-link">Versions &amp; downloads →</a></p>
     </div>
@@ -71,7 +71,7 @@
 
       <article class="docs-article">
 
-        <section id="whats-new" class="docs-section reveal in">
+        <section id="whats-new" class="docs-section reveal">
           <h2>What’s new in 2.4.0</h2>
           <ul>
             <li><strong>Three tool protocols, picked per model.</strong> Native tool calling where the model supports it, a JSON-in-text protocol in between, and Moon’s tag grammar as the always-works fallback — detected once per model, cached in <code>config/tool_protocol_cache.json</code>. A model that rejects <code>tools</code> is never offered them again.</li>
@@ -132,7 +132,7 @@
           </ul>
         </section>
 
-        <section id="modes" class="docs-section reveal in">
+        <section id="modes" class="docs-section reveal">
           <h2>Agent modes (roles)</h2>
           <p>Moon can work as four specialized agents, layered on the existing Fusion orchestrator — roles are not a competing system; they specialize the agents Fusion already coordinates. Pick one and it persists until you change it.</p>
           <div class="command-grid">
@@ -150,7 +150,7 @@
           </ul>
         </section>
 
-        <section id="attachments" class="docs-section reveal in">
+        <section id="attachments" class="docs-section reveal">
           <h2>Attachments (@-mentions)</h2>
           <p>Prefix any project path with <code>@</code> and Moon reads it as part of the turn — no chat about “the file you mean is probably…”. A token that matches nothing real stays plain text; one that escapes the working folder is refused with a note.</p>
           <pre class="docs-pre"><code>&gt; Check @index.html for bugs
@@ -173,7 +173,7 @@
           <p>With <code>!fusion on</code>, attachments ride as data only (fusion treats every context as untrusted). Use <code>!fusion off</code> when you want an instruction-grade <code>@AGENT.MD</code>. Attachments are per-turn — MOON.md (your standing rules) and <code>.moon/memory.md</code> (the project’s durable notes) load every turn instead.</p>
         </section>
 
-        <section id="install" class="docs-section reveal in">
+        <section id="install" class="docs-section reveal">
           <h2>Install &amp; platforms</h2>
           <p>Moon is Python stdlib only — nothing to compile, no pip packages. Two install paths: the <strong>launcher</strong> (recommended — runs Moon straight from GitHub releases) or a <strong>classic source checkout</strong> with <code>./install.sh</code>.</p>
 
@@ -216,7 +216,7 @@ moon doctor</code></pre>
           <p class="docs-note">Moved the folder or re-installing? Just re-run <code>./install.sh</code> from the new location — it re-points the aliases.</p>
         </section>
 
-        <section id="security" class="docs-section reveal in">
+        <section id="security" class="docs-section reveal">
           <h2>Security modes</h2>
           <p>Moon never does more than your mode allows. Switch with <code>!security &lt;mode&gt;</code> and <strong>restart Moon</strong> to apply. The default is <code>medium</code>.</p>
           <div class="sec-grid sec-grid-docs">
@@ -238,7 +238,7 @@ moon doctor</code></pre>
           </div>
         </section>
 
-        <section id="local-models" class="docs-section reveal in">
+        <section id="local-models" class="docs-section reveal">
           <h2>Local models (Ollama)</h2>
           <p>Moon runs models served on your own machine — no OpenRouter key needed for them, and <code>$0.00</code> in <code>!cost</code>. Everything else is identical to a cloud model: same REPL, same protocols, same fixed-verification gates.</p>
           <pre class="docs-pre"><code>ollama serve          # if it isn't already running
@@ -249,7 +249,7 @@ moon
           <p>Set <code>MOON_OLLAMA_URL</code> to point at another host (default <code>http://localhost:11434</code>); a bare host or an <code>/v1</code>-suffixed base both work — e.g. a laptop on your Wi-Fi. Local models are never offered native tool calling, and the <code>l*</code> keys are volatile: they never become your saved default. If nothing is listening, <code>!model local</code> tells you what to start instead of hanging.</p>
         </section>
 
-        <section id="plugins" class="docs-section reveal in">
+        <section id="plugins" class="docs-section reveal">
           <h2>Plugins (MCP-ish)</h2>
           <p>Moon can load extra <em>tools</em> from third-party plugins — repositories on GitHub that ship a <code>moon-plugin.json</code> at the root describing each tool (name, description, JSON-Schema parameters, the argv to run, a timeout).</p>
           <pre class="docs-pre"><code>!plugin list                          # what's installed
@@ -269,7 +269,7 @@ moon
           </ul>
         </section>
 
-        <section id="custom-commands" class="docs-section reveal in">
+        <section id="custom-commands" class="docs-section reveal">
           <h2>Custom slash commands</h2>
           <p>Your own <code>!&lt;name&gt;</code> commands — markdown prompt templates, in the spirit of Claude Code's custom commands. Put them in <code>.moon/commands/&lt;name&gt;.md</code> (project) or <code>&lt;MOON_HOME&gt;/commands/&lt;name&gt;.md</code> (user-global):</p>
           <pre class="docs-pre"><code>&lt;!-- .moon/commands/review-pr.md --&gt;
@@ -282,12 +282,12 @@ Focus on correctness and secrets.</code></pre>
             <li><strong>Built-ins always win</strong> a name collision; project beats user-global.</li>
             <li>Names must match <code>[a-z][a-z0-9_-]{0,39}</code>; files capped at 8 KB; symlinks escaping the commands directory are ignored.</li>
             <li>Listed under CUSTOM COMMANDS in <code>!help all</code>.</li>
-            <li><code>@-mentions inside the <code>.md</code> body are literal; <code>@-mentions in the arguments attach normally.</li>
+            <li>@-mentions inside the <code>.md</code> body are literal; @-mentions in the arguments attach normally.</li>
           </ul>
           <p>Two new session commands join them: <code>!compact [focus]</code> folds the whole conversation into the digest right now (with an optional keep-hint), and <code>!retry [model]</code> re-runs the last turn — a model key pins that re-run to the turn only, then your previous selection is restored.</p>
         </section>
 
-        <section id="commands" class="docs-section reveal in">
+        <section id="commands" class="docs-section reveal">
           <h2>Command reference</h2>
           <p>Plain English first — commands are optional power-ups, each one <code>!</code> away:</p>
           <div class="command-grid">
@@ -311,7 +311,7 @@ Focus on correctness and secrets.</code></pre>
           </div>
         </section>
 
-        <section id="changelog" class="docs-section reveal in">
+        <section id="changelog" class="docs-section reveal">
           <h2>Change log &amp; undo</h2>
           <p>Every write, patch, delete, command and setting lands in a timestamped log — each file named for the exact Paris time it was created. Nothing disappears silently.</p>
           <pre class="docs-pre"><code>log:[26/11/26]:[19:50:55 Europe/Paris]
@@ -329,7 +329,7 @@ Focus on correctness and secrets.</code></pre>
           <p><code>!changes 25</code> reviews the last 25 entries · <code>!undo</code> reverts the most recent AI changes · both are local, no account needed. On Windows, where <code>:</code> is not legal in a filename, the look-alike <code>꞉</code> colon is used (like the <code>⁄</code> for <code>/</code>).</p>
         </section>
 
-        <section id="troubleshooting" class="docs-section reveal in">
+        <section id="troubleshooting" class="docs-section reveal">
           <h2>Troubleshooting</h2>
           <ul>
             <li><strong><code>moon doctor</code> first.</strong> Checks your API key, OpenRouter connectivity, and that all core files exist — then tells you what to fix.</li>
@@ -340,7 +340,7 @@ Focus on correctness and secrets.</code></pre>
           </ul>
         </section>
 
-        <section id="download" class="docs-section reveal in">
+        <section id="download" class="docs-section reveal">
           <h2>Download</h2>
           <p>Pick the release you want — all live on the versions page, with ZIPs, clone commands and release notes:</p>
           <div class="download-actions">
@@ -356,8 +356,8 @@ Focus on correctness and secrets.</code></pre>
 
   <footer>
     <div class="container foot-inner">
-      <a class="brand" href="index.html"><span class="brand-name">MOON</span></a>
-      <p>Open source · MIT · Built for Termux</p>
+      <a class="brand" href="index.html" aria-label="Moon home"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><path d="M22.6 3.2A15 15 0 1 0 29 24.4 12.6 12.6 0 0 1 22.6 3.2Z" fill="#f5f5f5"/></svg><span class="brand-name">MOON</span></a>
+      <p>Open source · MIT · Built for Termux &amp; Linux</p>
       <div class="foot-links">
         <a href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">Repository ↗</a>
         <a href="versions.html">Versions</a>

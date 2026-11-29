@@ -1,6 +1,6 @@
 # mooncode
 
-One command to install [Moon](https://github.com/n7xRqLm4Wk9/moon-test) — the AI terminal IDE for Termux.
+One command to install [Moon](https://github.com/n7xRqLm4Wk9/moon-test) — the AI terminal IDE for Android (Termux) and Linux.
 
 ```bash
 npm install -g mooncode
