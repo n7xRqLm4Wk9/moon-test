@@ -607,7 +607,12 @@ class UndoManager:
     def backup(self, path: str) -> None:
         if not os.path.exists(path):
             return
-        rel = path.replace("/", "_").replace("\\", "_").lstrip("_")
+        # flatten to a single filename-safe component: '/', '\' and the whole
+        # Windows-illegal set (incl. ':' from drive letters) become '_'
+        rel = path.replace("/", "_").replace("\\", "_")
+        for bad in '<>:"|?*':
+            rel = rel.replace(bad, "_")
+        rel = rel.lstrip("_")
         ts = str(int(time.time() * 1000))
         backup = os.path.join(self.UNDO_DIR, f"{ts}_{rel}")
         shutil.copy2(path, backup)
