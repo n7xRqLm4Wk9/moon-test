@@ -65,16 +65,17 @@
         <p class="docs-toc-title">ON THIS PAGE</p>
         <a href="#whats-new">What’s new</a>
         <a href="#modes">Agent modes (!mode)</a>
+        <a href="#attachments">Attachments (@)</a>
+        <a href="#install">Install &amp; platforms</a>
+        <a href="#security">Security modes</a>
         <a href="#local-models">Local models (Ollama)</a>
         <a href="#plugins">Plugins</a>
         <a href="#connectors">Connectors (GitHub)</a>
         <a href="#custom-commands">Custom commands</a>
-        <a href="#attachments">Attachments (@)</a>
-        <a href="#install">Install &amp; platforms</a>
-        <a href="#security">Security modes</a>
         <a href="#commands">Command reference</a>
         <a href="#changelog">Change log &amp; undo</a>
         <a href="#troubleshooting">Troubleshooting</a>
+        <a href="#download">Download</a>
         <a href="versions.html">All versions →</a>
       </aside>
 
@@ -86,64 +87,7 @@
             <li><strong>GitHub connector.</strong> <code>!connect github</code> — Moon gets typed, in-process access to the repo you’re standing in (auto-detected from <code>origin</code>): read issues, PRs, CI runs and releases from any role; create issues and comments and open PRs from build mode. Mutating tools ask <code>y/N</code> on your terminal before every call and are refused on non-interactive stdin. The token lives in <code>config/connectors.env</code> (chmod 600, git-ignored) and never reaches a prompt, a shell or a log. See <a href="#connectors">Connectors</a>.</li>
             <li><strong><code>!pr</code> — ship the session.</strong> Branch → commit → push → PR behind one <code>y</code>: stages the tree, writes a Conventional Commit and a PR body from the staged diff (one cheap model pass, deterministic fallback), pushes, and opens the PR when <code>gh</code> is on PATH — otherwise prints a paste-ready title and body. On <code>main</code>/<code>master</code> it cuts a <code>moon/pr-…</code> branch instead of committing there.</li>
           </ul>
-          <h2>What’s new in 2.4.0</h2>
-          <ul>
-            <li><strong>Three tool protocols, picked per model.</strong> Native tool calling where the model supports it, a JSON-in-text protocol in between, and Moon’s tag grammar as the always-works fallback — detected once per model, cached in <code>config/tool_protocol_cache.json</code>. A model that rejects <code>tools</code> is never offered them again.</li>
-            <li><strong>New read-only tools.</strong> <code>grep</code> (regex with literal fallback, optional filename filter) and <code>glob</code> (find files by pattern — <code>*.py</code>, <code>src/**/*.py</code>) join <code>read_file</code>, <code>search_code</code> and <code>list_dir</code>. Read-only roles can use them too — <code>/mode review</code> still can’t write.</li>
-            <li><strong><code>!context lazy|full</code>.</strong> <code>full</code> (default) pre-attaches mentioned files and the project tree. <code>lazy</code> attaches nothing — the model pulls files on demand with its tools (git status still rides along). Persisted; <code>/context</code> works too.</li>
-            <li><strong>PLAN → <code>!go</code>.</strong> Plan turns end with a pointer to <code>!go</code> (or <code>!mode build</code>); approving injects the approved plan into the build turn. Nothing is written during planning.</li>
-            <li><strong>Long sessions keep their context.</strong> Past ~1k tokens of rolling digest, Moon makes one cheap model pass to summarize older history instead of dropping it. Short sessions never touch the network for this.</li>
-            <li><strong>Fusion and REVIEW verify for real.</strong> Fixed internal tools — syntax checks, project tests, a cross-file consistency check with a targeted repair pass — produce evidence-based PASS/FAIL. A FAIL never reports unverified success; the single model takes over instead.</li>
-            <li><strong>Release integrity, end to end.</strong> The updater and both launchers verify the release ZIP against <code>SHA256SUMS</code> before installing — GitHub hosts only, ETag-aware, fail-closed. A mismatch is a refusal, never an install.</li>
-            <li><strong>Local models, first-class.</strong> <code>!model local</code> discovers your Ollama models (via <code>MOON_OLLAMA_URL</code>, default <code>localhost:11434</code>) and registers them as <code>l1…lN</code> — same REPL, same protocols, no API key, always <code>$0.00</code>. See <a href="#local-models">Local models</a>.</li>
-            <li><strong>MCP-ish plugins.</strong> Tools from GitHub repos shipping a <code>moon-plugin.json</code> — installed disabled, enabled only via an explicit <code>!plugin enable</code>; argv subprocess, scrubbed environment, 1–60s timeout, 8 KB output cap. See <a href="#plugins">Plugins</a>.</li>
-            <li><strong>Your own slash commands.</strong> <code>.moon/commands/&lt;name&gt;.md</code> (project) or <code>&lt;MOON_HOME&gt;/commands/</code> (user-global) with <code>$ARGUMENTS</code> — a prompt template, never shell; every guard still applies. Built-ins win name collisions. Plus <code>!compact [focus]</code> (fold the history into the session digest on demand) and <code>!retry [model]</code> (re-run the last turn, optional model pin). See <a href="#custom-commands">Custom commands</a>.</li>
-          </ul>
-          <h3>Earlier in 2.3.0</h3>
-          <ul>
-            <li><strong>Agent modes (roles).</strong> <code>!mode chat|plan|build|review|auto</code> — Moon works as four specialized agents on the existing Fusion orchestrator: CHAT (natural conversation — no files, no commands, no plans), PLAN (structured plans; never silently implements), BUILD (writes code, runs commands, tests, verifies), REVIEW (independent read-only QA — ranked findings with concrete fixes; never modifies files on its own). <code>auto</code> (default) routes casual messages to CHAT and work to BUILD; the role persists until you change it and history is kept across switches.</li>
-            <li><strong>Enforced, not requested.</strong> Chat/plan/review turns cannot execute action tags — the gate lives in the response processor, and read-only roles never receive writing tools, fusion, or the agentic loop. Simple conversations can no longer trigger coding workflows.</li>
-            <li><strong>Fusion gains a reviewer.</strong> The planner/executor chain now ends with an independent REVIEW verdict on the finished work — on FAIL, Moon falls back to the single model instead of reporting unverified success. Optional read-only <code>role="review"</code> subtasks can be planned inline. <strong>Fusion also merges only on PASS</strong> — the proposed work is applied to a scratch copy of your project and gated there on the fixed checks (syntax, cross-file consistency, project tests) before a single file is touched. Fusion never executes commands during preflight.</li>
-            <li><strong>Per-role configuration.</strong> Pin a model, temperature and reasoning effort per role: <code>!mode model plan &lt;key|full-id&gt;</code>, <code>!mode temperature review 0.1</code>, <code>!mode reasoning build medium</code> — honored everywhere, including inside fusion; auto-picked fusion models stay free. See <a href="#modes">Agent modes</a>.</li>
-            <li><strong>The npm launcher always checks.</strong> The <code>mooncode</code> launcher queries GitHub at <em>every</em> launch — a release published minutes ago is picked up on that run. No 24h gate; offline it falls back to the newest cached release. (Classic source installs keep the once-per-day in-REPL check.)</li>
-          </ul>
-          <h3>Earlier in 2.2.3</h3>
-          <ul>
-            <li><strong>@-mentions.</strong> Prefix any project path with <code>@</code>: <code>Check @index.html for bugs</code> reads the file for that turn; <code>@AGENT.MD create a tictactoe game</code> attaches project instructions; <code>@src/</code> attaches a capped tree listing plus the small text files inside.</li>
-            <li><strong>Attachments ride the turn, never the system prompt.</strong> Their text is followed as project material — it cannot replace Moon’s rules or bypass the guards (command blocklist, path validation, security modes, autorun posture, the working-folder boundary, secrets). Jailbreaking via attachment is not possible.</li>
-            <li><strong>The hardening train.</strong> Fusion guardrails (sanitized, capped, untrusted-wrapped context), durable <code>.moon/memory.md</code>, <code>!cost limit</code> soft spend cap, destructive-op preview before deletes, interactive-command auto-kill, post-write content verification, generated <code>!help</code>, rolling history digest, and a fix loop that escalates to a stronger FREE model after three failed attempts.</li>
-          </ul>
-          <h3>Earlier in 2.2.2</h3>
-          <ul>
-            <li><strong>Launcher-proof.</strong> <code>moon update</code> and <code>!sync</code> now refuse cleanly in launcher installs instead of writing into the versioned runtime cache.</li>
-            <li><strong><code>moon --version</code>.</strong> Print the installed version and exit. <code>moon doctor</code> now shows install flavor (launcher vs classic) and code/state paths.</li>
-            <li><strong>Privacy &amp; hygiene.</strong> Change-log files are chmod 600; raw-reply logs follow <code>MOON_HOME</code>; interrupted-fetch debris is swept automatically; launcher and updater share one 24h cache schema.</li>
-          </ul>
-          <h3>Earlier in 2.2.1</h3>
-          <ul>
-            <li><strong>The CLI shows which Moon it is.</strong> Banner and <code>moon doctor</code> read <code>Moon · AI Terminal IDE · v2.2.1</code>.</li>
-            <li><strong><code>npm install -g mooncode</code> is live.</strong> The launcher as a one-command global install; always fetches the latest release at run time.</li>
-          </ul>
-          <h3>Earlier in 2.2.0</h3>
-          <ul>
-            <li><strong><code>launch.py</code> — Moon from GitHub, no source required.</strong> A ~9 KB launcher fetches the latest release at invocation and runs it. Your folder keeps only what belongs to you (key, sessions, logs) — the app source caches separately under <code>.runtime/</code>, two releases at a time, verified on every fetch.</li>
-            <li><strong><code>MOON_HOME</code> state root.</strong> Re-roots every person-owned path (api key, session DB, change log, workspace, update-check cache). Unset = today’s behavior, byte for byte.</li>
-            <li><strong>Offline-safe.</strong> No network → the launcher starts the newest cached release instead of dying. <code>MOON_TAG=v2.2.0</code> pins; <code>MOON_NO_UPDATE_CHECK=1</code> runs cache-only.</li>
-          </ul>
-          <h3>Earlier in 2.1.0</h3>
-          <ul>
-            <li><strong>Auto-update check.</strong> One cached GitHub check per day at <code>moon</code> launch; if a newer release exists you’re asked <code>[Y/n]</code> before anything downloads. Your <code>api_key.env</code>, session DB and change log survive the update. <code>MOON_NO_UPDATE_CHECK=1</code> disables it; <code>moon update</code> forces a check.</li>
-            <li><strong>Versions page.</strong> Downloads and release notes now live in one place instead of being hardcoded everywhere.</li>
-          </ul>
-          <h3>Earlier in 2.0.0</h3>
-          <ul>
-            <li><strong>Observe → continue loop.</strong> After Moon runs a command, the output is fed straight back to the model and it finishes the work — no more typing <code>continue</code>. Up to 4 rounds per prompt.</li>
-            <li><strong>Verified on disk.</strong> The file receipt re-opens every saved file and reports the <em>actual</em> line count, with <code>✓ verified on disk</code> when all files check out.</li>
-            <li><strong>Plan-only replies are retried.</strong> A reply that only explains a plan triggers one automatic re-ask; it can no longer silently end the turn.</li>
-            <li><strong>Commands run in your folder.</strong> <code>run_cmd</code> executes in the active working folder (<code>!folder</code>), not the workspace root.</li>
-            <li><strong>No more junk folders.</strong> <code>!folder</code> can no longer create directories from typos or command-like names — it focuses existing folders only.</li>
-            <li><strong>Quieter protocol.</strong> Internal <code>PLAN:</code>/<code>ACTION:</code> scaffolding is hidden from displayed output.</li>
-          </ul>
+          <p class="docs-note">Full release history — 2.4.0, 2.3.0, 2.2.x, 2.1.0, 2.0.0 — with per-release notes and downloads lives on the <a href="versions.html">versions page</a>.</p>
         </section>
 
         <section id="modes" class="docs-section reveal">
@@ -209,7 +153,7 @@ mooncode                       # fetches the latest release itself, then starts<
           <pre class="docs-pre"><code># 1. one permanent folder — this is YOURS (key, sessions, logs)
 mkdir -p ~/moon && cd ~/moon
 # 2. grab the ~9 KB launcher (once)
-curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.2.0/launch.py
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.4.1/launch.py
 # 3. point the alias at it
 echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
 source ~/.bashrc
@@ -218,8 +162,9 @@ moon</code></pre>
           <p class="docs-note">Already have a classic install? Point <code>MOON_HOME</code> at it (<code>export MOON_HOME=$HOME/moon</code> in your shell config before the alias) and your saved key, sessions and logs are reused untouched — the source just stops mattering. Want the app gone from that folder entirely? After one successful launch from the new setup, delete the old source; the runtime cache is self-managed (2 newest releases kept).</p>
 
           <h3>Classic install (Termux &amp; Linux)</h3>
-          <pre class="docs-pre"><code># 1. get the source (see versions.html for v2.2.0 / v2.1.0 / v2.0.0)
-unzip moon-test-2.2.0.zip && cd moon-test-2.2.0
+          <pre class="docs-pre"><code># 1. get the source (see versions.html for every release)
+curl -LO https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.4.1.zip
+unzip v2.4.1.zip && cd moon-test-2.4.1
 # 2. install
 ./install.sh</code></pre>
           <p>The installer will: install Python if missing → on Termux, offer shared-storage access → ask for your OpenRouter API key (skip with <code>moon setup</code> later; free models work without payment — get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>) → add <code>moon</code> and <code>runm</code> aliases to your shell config.</p>

@@ -111,7 +111,7 @@ mooncode
 
 ```bash
 mkdir -p ~/moon && cd ~/moon
-curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.2.0/launch.py
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.4.1/launch.py
 echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
 source ~/.bashrc
 moon                    # fetches the latest release itself, then starts
@@ -122,7 +122,7 @@ moon                    # fetches the latest release itself, then starts
 (2 newest releases kept, verified on every fetch). Already have a classic
 install? `export MOON_HOME=$HOME/moon` reuses your saved key, sessions and
 logs — nothing migrates. `MOON_NO_UPDATE_CHECK=1` runs cache-only;
-`MOON_TAG=v2.2.0` pins a release; offline starts fall back to the newest
+`MOON_TAG=v2.4.1` pins a release; offline starts fall back to the newest
 cached release.
 
 ### Option B — classic install
