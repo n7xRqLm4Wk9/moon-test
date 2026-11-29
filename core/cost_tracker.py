@@ -110,7 +110,10 @@ class CostTracker:
         output_tok  = estimate_tokens(response)
         total_tok   = input_tok + output_tok
 
-        rate        = MODEL_COSTS.get(self._model, 1.0)
+        if self._model.startswith(("ollama/", "local/")):
+            rate    = 0.0   # local models cost electricity, not tokens
+        else:
+            rate    = MODEL_COSTS.get(self._model, 1.0)
         cost        = (total_tok / 1_000_000) * rate
 
         self.total_tokens += total_tok

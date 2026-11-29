@@ -70,6 +70,7 @@ ENDPOINTS = {
     "anthropic":  "https://api.anthropic.com/v1/messages",
     "gemini":     "https://generativelanguage.googleapis.com/v1beta/chat/completions",
     "custom":     os.environ.get("API_CUSTOM", ""),
+    "ollama":     os.environ.get("MOON_OLLAMA_URL", ""),   # resolved per-call in call_openrouter
 }
 
 KEYS = {
@@ -78,6 +79,7 @@ KEYS = {
     "anthropic":  lambda: os.environ.get("ANTHROPIC_API_KEY",""),
     "gemini":     lambda: os.environ.get("GEMINI_API_KEY",""),
     "custom":     lambda: os.environ.get("API_CUSTOM_KEY",""),
+"ollama":     lambda: "ollama",   # local daemons ignore auth; key only satisfies the shared path
 }
 
 def _load_env_file():
@@ -118,6 +120,8 @@ REASONING_MODELS = {
 def detect_provider(model: str) -> str:
     """Determine which API provider to use for a given model id."""
     m = model.lower()
+    if m.startswith("ollama/") or m.startswith("local/"):
+        return "ollama"
     if m.startswith("custom/"):  return "custom"
     # Direct API models (no slash prefix)
     if m.startswith("gpt-"):     return "openai"
@@ -450,7 +454,12 @@ def call_openrouter(messages: list, model: str,
                     on_chunk=None, native: bool = False,
                     reasoning: str | None = None):
     provider = detect_provider(model)
-    url = ENDPOINTS.get(provider, ENDPOINTS["openrouter"])
+    if provider == "ollama":
+        # resolved at call time so MOON_OLLAMA_URL is honored per session
+        from ai.local_models import local_chat_url, local_base
+        url = local_chat_url()
+    else:
+        url = ENDPOINTS.get(provider, ENDPOINTS["openrouter"])
     key = KEYS.get(provider, KEYS["openrouter"])()
 
     if not url:
@@ -462,7 +471,7 @@ def call_openrouter(messages: list, model: str,
         )
 
     # Strip provider prefix for actual model name
-    actual_model = model.split("/", 1)[1] if "/" in model and provider == "custom" else model
+    actual_model = model.split("/", 1)[1] if "/" in model and provider in ("custom", "ollama") else model
 
     wire_messages = _anthropic_messages(messages) if provider == "anthropic" else messages
     body = {
@@ -482,7 +491,8 @@ def call_openrouter(messages: list, model: str,
             body["messages"] = [m for m in wire_messages
                                 if not (isinstance(m, dict) and m.get("role") == "system")]
     apply_prompt_caching(body, provider, model)
-    # Always max reasoning for models that support it
+    # Always max reasoning for models that support it (OpenRouter only —
+    # local daemons get no reasoning param by default)
     if model in REASONING_MODELS and provider == "openrouter":
         body["reasoning"] = {"effort": "high"}
     # Explicit per-role reasoning setting (low|medium|high) — user choice
@@ -604,6 +614,12 @@ def call_openrouter(messages: list, model: str,
             raise RuntimeError(f"HTTP {e.code}: {resp_body}")
 
         except urllib.error.URLError as e:
+            if provider == "ollama":
+                raise ConnectionError(
+                    f"cannot reach the local model server — is it running?\n"
+                    f"  tried: {url}\n"
+                    f"  ollama serve  (or set MOON_OLLAMA_URL, e.g. http://192.168.1.10:11434)"
+                ) from e
             if attempt < retries:
                 time.sleep(1.5)
                 continue

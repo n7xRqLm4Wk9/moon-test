@@ -688,6 +688,7 @@ def _help_groups():
         ("MODEL & MODE", [
             ("!model", "browse and switch models"),
             ("!model search <q>", "search OpenRouter's catalog"),
+            ("!model local", "list local Ollama models → !model l1 …"),
             ("!default <n>", "save a default model"),
             ("!fusion on|off|auto", "planner + executor models"),
             ("!mode [chat|plan|build|review|auto]", "agent role selector — /mode works too"),
@@ -1340,6 +1341,8 @@ class Assistant:
         if low.startswith("!fusion"):
             parts = user_input.strip().split(None, 2)
             return self._fusion_cmd(parts[1:] if len(parts) > 1 else [])
+        if low.startswith("!model local") or low.startswith("!models local"):
+            return self._local_models_cmd()
         if low.startswith("!model search") or low.startswith("!models search"):
             query = user_input.strip().split(None, 2)
             return self._model_search_cmd(query[2] if len(query) > 2 else "")
@@ -3521,6 +3524,18 @@ class Assistant:
             return f"  agentic: {state}  {DIM}(use !agentic true/false){RST}"
 
     # ── Model ────────────────────────────────────────────────────────────────────
+    def _local_models_cmd(self) -> str:
+        """!model local — discover models on the local Ollama/OpenAI-compat
+        server and register them as l1…lN for `!model lN`."""
+        from ai.local_models import list_local_models, format_local_models
+        from ai.router import register_local_models
+        try:
+            models = list_local_models()
+        except ConnectionError as e:
+            return f"{RED}  ✗ {e}{RST}"
+        register_local_models(models)
+        return f"{DIM}{format_local_models(models)}{RST}"
+
     def _model_search_cmd(self, query: str) -> str:
         query = query.strip()
         if not query:

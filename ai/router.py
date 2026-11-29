@@ -89,11 +89,14 @@ def get_active_model() -> str:  return _active_model_id
 def get_active_label() -> str:  return _active_model_label
 def get_active_tags() -> list[str]: return _active_model_tags
 
+_local_results: dict = {}
+
+
 def _lookup(key: str) -> Optional[dict]:
-    """Resolve a selection key against either the curated MODELS list or
-    the current search-result set (search keys win on collision, since
-    they're more recently surfaced to the person)."""
-    return _search_results.get(key) or MODELS.get(key)
+    """Resolve a selection key against the local-model set, the
+    search-result set, or the curated MODELS list — most recently
+    surfaced first, since those are what the person just saw."""
+    return _local_results.get(key) or _search_results.get(key) or MODELS.get(key)
 
 def set_model(key: str) -> Optional[str]:
     global _active_model_id, _active_model_label, _active_model_tags
@@ -107,7 +110,9 @@ def set_model(key: str) -> Optional[str]:
 def set_default_model(key: str) -> Optional[str]:
     entry = _lookup(key)
     if not entry: return None
-    if key in _search_results:
+    if key in _search_results or key in _local_results:
+        # volatile keys — there is no stable position in a live list, so
+        # nothing is persisted (same contract as search results)
         return set_model(key)
     try:
         with open(_CFG, "w") as f: f.write(key)
@@ -279,3 +284,21 @@ def format_search_results(results: list[dict], query: str) -> str:
     lines.append(f"{CY}  └{'─'*48}┘{RST}")
     lines.append(f"{DIM}  !model <key>  to select, e.g. !model s1{RST}")
     return "\n".join(lines)
+
+# ── Local models (Ollama etc.) ───────────────────────────────────────────────
+def register_local_models(models: list[dict]) -> dict[str, dict]:
+    """Register local models under fresh "l1", "l2"… keys so they become
+    selectable with !model lN. Replaces any previous local set."""
+    _local_results.clear()
+    for i, m in enumerate(models, 1):
+        _local_results[f"l{i}"] = {
+            "label": f"{m['name']} (local · Ollama)",
+            "id":    f"ollama/{m['name']}",
+            "free":  True,
+            "tags":  ["local", "free"],
+        }
+    return dict(_local_results)
+
+
+def local_selection_keys() -> list[str]:
+    return list(_local_results)
