@@ -10,6 +10,7 @@ import glob
 import json
 import os
 import time
+import uuid
 
 MAX_FILES = 10
 
@@ -49,7 +50,9 @@ def log_reply(*, model: str, reply: str, finish_reason=None, stop_reason=None,
         os.makedirs(directory, exist_ok=True)
         _harden(directory, 0o700)
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
-        name = f"raw-{stamp}-{os.getpid()}-{time.time_ns() % 1_000_000:06d}.json"
+        # unique suffix: Windows' coarse clock can quantize time_ns() to
+        # ~15.6ms, which used to collide under O_EXCL and drop receipts
+        name = f"raw-{stamp}-{os.getpid()}-{time.time_ns() % 1_000_000:06d}-{uuid.uuid4().hex[:8]}.json"
         path = os.path.join(directory, name)
         payload = {
             "time": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime()),

@@ -61,7 +61,8 @@ class RawLogDefault(unittest.TestCase):
     def test_raw_log_dir_env_still_wins(self):
         with mock.patch.dict(os.environ, {"MOON_RAW_LOG_DIR": "/tmp/custom-logs",
                                           "MOON_HOME": "/tmp/moon-home-test"}):
-            self.assertEqual(raw_response_logger.log_dir(), "/tmp/custom-logs")
+            self.assertEqual(raw_response_logger.log_dir(),
+                             os.path.abspath(os.path.expanduser("/tmp/custom-logs")))
 
 
 @unittest.skipIf(os.name == "nt", "POSIX permission bits have no meaning on Windows")

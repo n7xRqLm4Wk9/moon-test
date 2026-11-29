@@ -17,7 +17,7 @@ from tests.fake_model import FakeModelHarness  # noqa: E402
 
 class SearchToolFixture(unittest.TestCase):
     def setUp(self):
-        self._h = FakeModelHarness(settings={"mode": "build"})
+        self._h = FakeModelHarness(settings={"mode": "build"}, security_mode="medium")
         self._h.__enter__()
         self.addCleanup(self._h.__exit__, None, None, None)
         ws = self._h.workspace

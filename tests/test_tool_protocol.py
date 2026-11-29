@@ -53,7 +53,7 @@ class CacheTests(unittest.TestCase):
             with patch.dict(os.environ, {"MOON_HOME": d}):
                 path = nt.protocol_cache_path()
         self.assertTrue(path.startswith(d))
-        self.assertTrue(path.endswith("config/tool_protocol_cache.json"))
+        self.assertTrue(path.endswith(os.path.join("config", "tool_protocol_cache.json")))
 
 
 class JsonParsingTests(unittest.TestCase):

@@ -457,6 +457,12 @@ def _protected_roots(ctx: _Ctx) -> set[str]:
     home = os.path.realpath(ctx.vars.get("HOME") or os.path.expanduser("~"))
     roots = {"/", home, os.path.dirname(home), "/sdcard", "/storage",
              "/storage/emulated", "/storage/emulated/0", "/data", "/data/data"}
+    # On Windows expanduser('~') follows USERPROFILE and ignores $HOME; the
+    # environment variable, when set, is still a home-like root worth protecting.
+    env_home = os.environ.get("HOME")
+    if env_home:
+        roots.add(os.path.realpath(env_home))
+        roots.add(env_home)
     resolved = set()
     for r in roots:
         for cand in {r, os.path.realpath(r), _long_path(os.path.realpath(r))}:

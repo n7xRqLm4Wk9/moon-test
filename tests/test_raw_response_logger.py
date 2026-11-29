@@ -12,6 +12,7 @@ import core.raw_response_logger as raw  # noqa: E402
 
 
 class TestRawResponseLogger(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits have no meaning on Windows")
     def test_reply_is_written_private_with_metadata(self):
         with tempfile.TemporaryDirectory() as d, \
              patch.dict(os.environ, {"MOON_RAW_LOG_DIR": d}):

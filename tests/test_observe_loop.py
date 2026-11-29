@@ -39,6 +39,7 @@ class OnePromptTests(unittest.TestCase):
         h.assistant.config.autorun = True
         return h, ws
 
+    @unittest.skipIf(os.name == "nt", "agent-eval observation quotes POSIX shell output ($ pwd)")
     def test_plan_then_command_then_write_is_one_chat_call(self):
         h, ws = self._harness(PLAN_RUN, PLAN_WRITE)
         with redirect_stdout(io.StringIO()):

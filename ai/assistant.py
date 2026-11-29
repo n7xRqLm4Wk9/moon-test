@@ -54,7 +54,11 @@ MAX_FIX_LOOPS = 3
 SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv",
                        ".idea", ".vscode", "dist", "build", ".next", ".moon-backups"})
 # ── @attachments ─────────────────────────────────────────────────────────────
-ATTACH_RE = re.compile(r"(?<![\w./-])@([A-Za-z0-9_./\-]+)")
+_ATTACH_TOKEN = r"[A-Za-z0-9_./\-]+"
+if os.name == "nt":
+    # Windows drive-absolute paths (@C:/d/file) — colon and backslash allowed
+    _ATTACH_TOKEN = r"[A-Za-z0-9_./:\\-]+"
+ATTACH_RE = re.compile(r"(?<![\w./-])@(" + _ATTACH_TOKEN + ")")
 ATTACH_TRAILING = ".,;:!?)]}"
 ATTACH_FILE_CAP = 8000        # per file, head+tail via cap_output
 ATTACH_DIR_INLINE_CAP = 4000  # per inlined small file inside a folder attach
