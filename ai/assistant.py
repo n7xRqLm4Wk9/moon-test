@@ -1661,6 +1661,20 @@ class Assistant:
                 raw = self.fusion.run(user_input, fusion_context, self.scope,
                                       on_plan=_on_plan, on_subtask_start=_on_subtask,
                                       on_review=_on_review)
+                # Merge only on a full pass: apply the proposed work to a
+                # scratch copy of the tree and let the fixed checks gate it.
+                # Nothing from fusion reaches the disk until this succeeds.
+                from core.fusion_gate import preflight as _fusion_preflight
+                self.thinking.stop()
+                tool_line("", "Fusion gate", "applying to a scratch copy…", running=True)
+                gate = _fusion_preflight(raw, self.workspace, scope=self.scope)
+                if not gate["ok"]:
+                    tool_line("", "Fusion gate", f"FAIL — {gate['detail']}", running=False)
+                    raise FusionError(
+                        f"fixed checks failed on the applied work — {gate['detail']}")
+                tool_line("", "Fusion gate", "fixed checks passed on the applied work",
+                          running=False)
+                self.thinking.start()
                 used_fusion = True
             except FusionError as e:
                 tool_line("", "Fusion failed", f"{e} — falling back to single model", running=False)
