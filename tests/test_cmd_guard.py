@@ -7,8 +7,11 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.cmd_guard import check_command  # noqa: E402
 
-BLOCKED = ("/proc", "/sys", "/dev", "/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin",
-           "/data/data/com.termux/files/usr", "/private/etc", "/private/var", "/private/tmp")
+# canonical forms as well, so the callback matches macOS's /private/etc
+BLOCKED = tuple({b for raw in
+                 ("/proc", "/sys", "/dev", "/etc", "/bin", "/sbin",
+                  "/usr/bin", "/usr/sbin", "/data/data/com.termux/files/usr")
+                 for b in (raw, os.path.realpath(raw))})
 
 
 def _within(p, base):

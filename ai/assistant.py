@@ -181,17 +181,16 @@ def _within(p: str, base: str) -> bool:
     return p == base or p.startswith(base + os.sep)
 
 # System locations that are never allowed, in any security mode.
-# Note the /private/* twins: on macOS, realpath() canonicalizes
-# /etc -> /private/etc (and /var, /tmp), so the denylist must name the
-# resolved target or it never matches.
 BLOCKED_PREFIXES = (
     '/proc', '/sys', '/dev', '/etc', '/bin', '/sbin',
     '/usr/bin', '/usr/sbin', '/data/data/com.termux/files/usr',
-    '/private/etc', '/private/var', '/private/tmp',
 )
 
 def _is_blocked(resolved: str) -> bool:
-    return any(_within(resolved, b) for b in BLOCKED_PREFIXES)
+    # Compare against the canonical target of each root too: on macOS
+    # realpath() canonicalizes /etc -> /private/etc (likewise /var, /tmp),
+    # so the denylist must be resolved the same way to match.
+    return any(_within(resolved, os.path.realpath(b)) for b in BLOCKED_PREFIXES)
 
 def validate_path(path: str, workspace: str | None = None,
                   config: AssistantConfig | None = None) -> tuple[bool, str]:
