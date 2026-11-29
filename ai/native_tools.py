@@ -111,6 +111,10 @@ def supports_native_tools(model: str) -> bool:
 
 
 VALID_TOOL_NAMES = frozenset(name for name, _desc, _schema in TOOL_SPECS)
+
+
+def _valid_tool_names() -> set:
+    return set(VALID_TOOL_NAMES) | plugin_tool_names()
 PROTOCOLS = ("native", "json", "tags")
 
 
@@ -168,6 +172,25 @@ JSON_PROTOCOL_PROMPT = (
 )
 
 
+def json_protocol_prompt() -> str:
+    """The JSON protocol prompt with ENABLED plugin tools appended.
+    Same contract, same order — plugins add to the menu, never change it."""
+    try:
+        from core.plugins import enabled_tools
+        extra = enabled_tools()
+    except Exception:
+        extra = []
+    if not extra:
+        return JSON_PROTOCOL_PROMPT
+    listing = " · ".join(
+        f"{t['name']}{{{', '.join((t.get('parameters') or {}).get('properties', {}))}}}"
+        for t in extra)
+    base = JSON_PROTOCOL_PROMPT.replace(
+        "Available tools: write_file",
+        f"Available tools: {listing} · write_file", 1)
+    return base
+
+
 def _try_json(text: str):
     try:
         return json.loads(text)
@@ -192,7 +215,7 @@ def _normalize_json_calls(obj) -> list:
         fn = item.get("function") if isinstance(item.get("function"), dict) else {}
         name = item.get("tool") or item.get("name") or fn.get("name")
         args = item.get("args", item.get("arguments", fn.get("arguments")))
-        if not isinstance(name, str) or name not in VALID_TOOL_NAMES:
+        if not isinstance(name, str) or name not in _valid_tool_names():
             continue
         if args is None:
             args = {}
@@ -235,18 +258,38 @@ def looks_like_broken_tool_json(text: str) -> bool:
     return ('"tool' in text or '"tool_calls"' in text) and not json_calls_from(text)
 
 
+def _all_specs() -> list:
+    """Core tools plus tools from ENABLED plugins (installed plugins are
+    dormant until the user opts in). Built fresh per call — installing or
+    enabling a plugin takes effect on the next tool offer, no restart."""
+    try:
+        from core.plugins import enabled_tools
+        extra = [(t["name"], t["description"], t["parameters"]) for t in enabled_tools()]
+    except Exception:
+        extra = []
+    return list(TOOL_SPECS) + extra
+
+
+def plugin_tool_names() -> set:
+    try:
+        from core.plugins import enabled_tool_names
+        return enabled_tool_names()
+    except Exception:
+        return set()
+
+
 def openai_tools() -> list:
     return [
         {"type": "function",
          "function": {"name": name, "description": desc, "parameters": schema}}
-        for name, desc, schema in TOOL_SPECS
+        for name, desc, schema in _all_specs()
     ]
 
 
 def anthropic_tools() -> list:
     return [
         {"name": name, "description": desc, "input_schema": schema}
-        for name, desc, schema in TOOL_SPECS
+        for name, desc, schema in _all_specs()
     ]
 
 

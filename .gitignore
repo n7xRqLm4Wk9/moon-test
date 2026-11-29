@@ -18,3 +18,5 @@ worker/node_modules/
 worker/.wrangler/
 logs/
 config/tool_protocol_cache.json
+/plugins/
+/config/plugins.json

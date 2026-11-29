@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from ai.native_tools import (openai_tools, parse_arguments,
                              supports_native_tools,
-                             JSON_PROTOCOL_PROMPT, json_calls_from,
+                             json_protocol_prompt, json_calls_from, plugin_tool_names,
                              looks_like_broken_tool_json,
                              load_protocol_cache, save_protocol,
                              protocol_cache_path)
@@ -701,6 +701,7 @@ def _help_groups():
             ("!searchmode true/false", "fetch links you paste"),
             ("!websearch true/false", "let the model search (costs credits)"),
             ("!tools auto|on|off|stats", "protocol per model · tag fallback"),
+            ("!plugin list|install|enable…", "MCP-ish plugins from GitHub (off by default)"),
             ("!subagents on|off", "parallel helper reports (max 3)"),
             ("!cost [limit <usd|off>]", "token estimate, cost, soft spend limit"),
             ("!git", "branch, status, diff"),
@@ -1456,6 +1457,23 @@ class Assistant:
             return (f"  native tools: {OR}{state}{RST}  {DIM}(!tools auto|on|off · stats){RST}\n"
                     f"{DIM}  auto uses tools on z-ai/, anthropic/, openai/ and direct claude-/gpt- models; "
                     f"other models keep tag mode.{RST}")
+        if low.startswith("!plugin"):
+            parts = user_input.strip().split()
+            sub = parts[1].lower() if len(parts) > 1 else "list"
+            if sub == "list":
+                return self._plugin_list_cmd()
+            if sub == "install":
+                return self._plugin_install_cmd(parts[2] if len(parts) > 2 else "")
+            if sub == "enable":
+                return self._plugin_enable_cmd(parts[2] if len(parts) > 2 else "", True)
+            if sub == "disable":
+                return self._plugin_enable_cmd(parts[2] if len(parts) > 2 else "", False)
+            if sub == "remove":
+                return self._plugin_remove_cmd(parts[2] if len(parts) > 2 else "")
+            if sub == "info":
+                return self._plugin_info_cmd(parts[2] if len(parts) > 2 else "")
+            return (f"{RED}  [unknown] !plugin {sub}{RST}\n"
+                    f"{DIM}  usage: !plugin list | install <owner/repo> | enable|disable|remove|info <name>{RST}")
         if low.startswith("!subagents"):
             parts = user_input.strip().split()
             val = parts[1].lower() if len(parts) > 1 else ""
@@ -2091,6 +2109,10 @@ class Assistant:
         if getattr(self, "_active_role", "build") != "build" and name in (
                 "write_file", "edit_file", "run_cmd", "delete_file", "delegate"):
             return f"blocked: {name} is not available in {self._active_role} mode"
+        # Read-only roles never run plugin code either — enabling a plugin
+        # authorizes the BUILD agent to call it, nothing else.
+        if getattr(self, "_active_role", "build") != "build" and name in plugin_tool_names():
+            return f"blocked: {name} comes from a plugin — not available in {self._active_role} mode"
         args = parse_arguments(call.get("arguments"))
         try:
             if name == "write_file":    return self._tool_write(args)
@@ -2107,6 +2129,12 @@ class Assistant:
                                       str(args.get("role", "")))
         except Exception as e:
             return f"tool failed: {type(e).__name__}: {e}"
+        if name in plugin_tool_names():
+            from core.plugins import run_plugin_tool
+            try:
+                return run_plugin_tool(name, call.get("arguments"))
+            except Exception as e:
+                return f"tool failed: {type(e).__name__}: {e}"
         return f"unknown tool: {name}"
 
     def _native_tool_loop(self, msgs: list, max_tokens: int, model: str) -> str | None:
@@ -2180,11 +2208,11 @@ class Assistant:
         for i, m in enumerate(proto):
             if isinstance(m, dict) and m.get("role") == "system":
                 proto[i] = {**m, "content": (str(m.get("content") or "")
-                                             + "\n\n" + JSON_PROTOCOL_PROMPT)}
+                                             + "\n\n" + json_protocol_prompt())}
                 injected = True
                 break
         if not injected:
-            proto.insert(0, {"role": "system", "content": JSON_PROTOCOL_PROMPT})
+            proto.insert(0, {"role": "system", "content": json_protocol_prompt()})
 
         for turn in range(4):                 # bounded, no runaway tool loops
             try:
@@ -3696,6 +3724,83 @@ class Assistant:
             lines.append(f"  {WB}{m:<{width}}{RST}{OR}{proto}{RST}{star}{mf}")
         lines += ["", f"{DIM}  cache: {protocol_cache_path()}{RST}",
                   f"{DIM}  change with !tools auto|on|off · !tools stats after a turn to see it{RST}"]
+        return "\n".join(lines)
+
+    # ── Plugins (MCP-ish, GitHub-only, disabled by default) ─────────────────────
+    def _plugin_list_cmd(self) -> str:
+        from core import plugins
+        ps = plugins.list_plugins()
+        if not ps:
+            return (f"{DIM}  no plugins installed.\n"
+                    f"  install one with: !plugin install <owner/repo>\n"
+                    f"  a plugin is a GitHub repo with a moon-plugin.json — it adds\n"
+                    f"  tools the model may call, nothing more.{RST}")
+        lines = [f"{ACCENT}  Plugins{RST}"]
+        for p in ps:
+            state = f"{GRN}enabled{RST}" if p.get("enabled") else f"{DIM}disabled{RST}"
+            tools = ", ".join(t["name"] for t in p.get("tools", []))
+            lines.append(f"  {WB}{p['name']}{RST} {DIM}v{p.get('version', '?')}{RST} — {state}")
+            lines.append(f"    {DIM}{p.get('description', '')[:90]}{RST}")
+            lines.append(f"    {DIM}tools: {tools}{RST}")
+        lines.append(f"{DIM}  !plugin enable <name> runs plugin code when the model calls it — trust the source{RST}")
+        return "\n".join(lines)
+
+    def _plugin_install_cmd(self, source: str) -> str:
+        if not source:
+            return (f"{DIM}  usage: !plugin install <owner/repo[/tree/branch] | github url | codeload url>{RST}")
+        from core import plugins
+        try:
+            manifest = plugins.install(source)
+        except plugins.PluginError as e:
+            return f"{RED}  ✗ {e}{RST}"
+        tools = ", ".join(t["name"] for t in manifest["tools"])
+        return (f"{GRN}  ✓ installed{RST} {WB}{manifest['name']}{RST} v{manifest['version']} "
+                f"{DIM}(disabled){RST}\n"
+                f"{DIM}  {manifest['description']}\n"
+                f"  tools: {tools}\n"
+                f"  nothing runs yet — !plugin enable {manifest['name']} authorizes the BUILD\n"
+                f"  agent to call these tools{RST}")
+
+    def _plugin_enable_cmd(self, name: str, enable: bool) -> str:
+        if not name:
+            return f"{DIM}  usage: !plugin {'enable' if enable else 'disable'} <name>{RST}"
+        from core import plugins
+        if not plugins.set_enabled(name, enable):
+            return f"{RED}  no plugin named {name!r}{RST} {DIM}(!plugin list){RST}"
+        if enable:
+            p = plugins.find_plugin(name) or {}
+            tools = ", ".join(t["name"] for t in p.get("tools", []))
+            self._log_change("plugin", f"enabled plugin {name}", tools)
+            return (f"{OR}  ✓ plugin {WB}{name}{RST}{OR} enabled{RST} {DIM}— the BUILD agent may now\n"
+                    f"  call: {tools}. Plugin code runs with your permissions and\n"
+                    f"  a scrubbed env (no API keys). !plugin disable {name} to stop.{RST}")
+        self._log_change("plugin", f"disabled plugin {name}")
+        return f"{DIM}  plugin {name} disabled — its tools are gone from the model{RST}"
+
+    def _plugin_remove_cmd(self, name: str) -> str:
+        if not name:
+            return f"{DIM}  usage: !plugin remove <name>{RST}"
+        from core import plugins
+        if plugins.find_plugin(name) is None:
+            return f"{RED}  no plugin named {name!r}{RST}"
+        plugins.remove_plugin(name)
+        self._log_change("plugin", f"removed plugin {name}")
+        return f"{GRN}  ✓{RST} plugin {WB}{name}{RST} removed"
+
+    def _plugin_info_cmd(self, name: str) -> str:
+        if not name:
+            return f"{DIM}  usage: !plugin info <name>{RST}"
+        from core import plugins
+        p = plugins.find_plugin(name)
+        if p is None:
+            return f"{RED}  no plugin named {name!r}{RST}"
+        lines = [f"{ACCENT}  {p['name']}{RST} {DIM}v{p.get('version', '?')}{RST}",
+                 f"  {DIM}{p.get('description', '')}{RST}",
+                 f"  {DIM}author : {p.get('author', '—')}{RST}",
+                 f"  {DIM}source : {p.get('source', '—')}{RST}",
+                 f"  {DIM}status : {'enabled' if p.get('enabled') else 'disabled'}{RST}"]
+        for t in p.get("tools", []):
+            lines.append(f"  {WB}{t['name']}{RST} {DIM}— {t['description'][:70]}{RST}")
         return "\n".join(lines)
 
     # ── Help ─────────────────────────────────────────────────────────────────────
