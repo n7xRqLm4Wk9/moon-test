@@ -18,6 +18,12 @@ from datetime import datetime, timedelta, timezone
 
 from config.settings import MOON_HOME
 
+# Windows forbids ':' in filenames, so the exact POSIX format would always
+# fail there (and the fallback must avoid it too). Keep the look-alike
+# philosophy used for '/': on Windows the colon becomes the look-alike
+# modifier letter \uA789 instead of making logging silently do nothing.
+_COLON = "\uA789" if os.name == "nt" else ":"
+
 LOG_DIR = os.path.join(MOON_HOME, "logs")
 _LOCK = threading.RLock()
 
@@ -60,7 +66,7 @@ def log_filename(now: datetime | None = None) -> str:
     # division slash so the title still reads dd/mm/yy.
     date = day.replace("/", "⁄")
     zone = "Europe⁄Paris"  # '/' is a path separator, so use the look-alike
-    return f"log:[{date}]:[{clock} {zone}]"
+    return f"log{_COLON}[{date}]{_COLON}[{clock} {zone}]"
 
 
 class ChangeLogger:
@@ -106,7 +112,7 @@ def log(kind: str, summary: str, details: str = "", workspace: str = "") -> str 
         except OSError:
             # FAT-formatted /sdcard can reject ':'. Keep a readable fallback
             # rather than breaking the change the caller just made.
-            safe_name = f"log:[{day.replace('/', '⁄')}]_[{clock.replace(':', '-')} Europe Paris]"
+            safe_name = f"log{_COLON}[{day.replace('/', '⁄')}]_[{clock.replace(':', '-')} Europe Paris]"
             safe_path = os.path.join(LOG_DIR, safe_name)
             try:
                 with open(safe_path, "a", encoding="utf-8") as f:

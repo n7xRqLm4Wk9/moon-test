@@ -15,7 +15,9 @@ import ai.assistant as assistant_module  # noqa: E402
 import core.change_logger as change_logger  # noqa: E402
 from ai.assistant import Assistant  # noqa: E402
 
-NAME_RE = re.compile(r"^log:\[\d{2}⁄\d{2}⁄\d{2}\]:\[\d{2}:\d{2}:\d{2} Europe⁄Paris\]$")
+_COLON = "\uA789" if os.name == "nt" else ":"
+NAME_RE = re.compile(
+    r"^log" + _COLON + r"\[\d{2}⁄\d{2}⁄\d{2}\]" + _COLON + r"\[\d{2}:\d{2}:\d{2} Europe⁄Paris\]$")
 
 
 class FakeStore:

@@ -28,7 +28,8 @@ def add(a, b)
 class SafeJoinTests(unittest.TestCase):
     def test_normal_path(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(_safe_join(d, "a/b.py"), os.path.join(d, "a/b.py"))
+            self.assertEqual(_safe_join(d, "a/b.py"),
+                             os.path.normpath(os.path.join(d, "a", "b.py")))
 
     def test_escape_rejected(self):
         with tempfile.TemporaryDirectory() as d:

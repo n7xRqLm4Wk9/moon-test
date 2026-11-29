@@ -123,6 +123,7 @@ class TestObfuscation(GuardCase):
         for mode in ("strict", "low"):
             self.assertBlocked("cat $'\\x2fetc\\x2fpasswd'", mode)
 
+    @unittest.skipIf(os.name == "nt", "these obfuscation cases rely on a POSIX /etc")
     def test_globs_and_braces(self):
         for mode in ("strict", "low"):
             with self.subTest(mode=mode):

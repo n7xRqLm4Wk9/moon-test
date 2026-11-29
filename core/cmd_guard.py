@@ -388,6 +388,9 @@ def _targets(variant: str, ctx: _Ctx) -> list[str]:
 
 
 def _check_resolved(target: str, ctx: _Ctx) -> str | None:
+    # a literal POSIX device path typed on any platform is device-safe by name
+    if os.path.normpath(target) in SAFE_DEVICE_FILES:
+        return None
     p = _abs(target, ctx)
     if os.path.normpath(p) in SAFE_DEVICE_FILES:
         return None
@@ -434,7 +437,8 @@ def _protected_roots(ctx: _Ctx) -> set[str]:
     home = os.path.realpath(ctx.vars.get("HOME") or os.path.expanduser("~"))
     roots = {"/", home, os.path.dirname(home), "/sdcard", "/storage",
              "/storage/emulated", "/storage/emulated/0", "/data", "/data/data"}
-    return {os.path.realpath(r) for r in roots} | roots
+    roots = {os.path.realpath(r) for r in roots} | roots
+    return {os.path.normcase(r) for r in roots}
 
 
 def _check_rm(args: list[str], ctx: _Ctx) -> str | None:
@@ -454,7 +458,8 @@ def _check_rm(args: list[str], ctx: _Ctx) -> str | None:
             if _GLOB_CHARS.search(full):                 # rm -rf ~/*  -> its parent dir
                 base = full[:_GLOB_CHARS.search(full).start()]
                 probe = os.path.normpath(base[: base.rfind("/") + 1] or "/")
-            if probe in roots or os.path.realpath(probe) in roots:
+            candidates = {os.path.normcase(probe), os.path.normcase(os.path.realpath(probe))}
+            if candidates & roots:
                 return f"refusing recursive delete of {probe}"
     return None
 

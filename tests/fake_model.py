@@ -53,7 +53,8 @@ class FakeUndo:
 class FakeModelHarness:
     """Patch the network and logging layers, then build a real Assistant."""
 
-    def __init__(self, *outputs, workspace=None, settings=None):
+    def __init__(self, *outputs, workspace=None, settings=None, security_mode="low"):
+        self.security_mode = security_mode
         self.model = FakeModel(*outputs)
         self._own_workspace = workspace is None
         self.workspace = workspace or tempfile.mkdtemp(prefix="moon-fake-model-")
@@ -73,7 +74,7 @@ class FakeModelHarness:
         ]
         for p in self._patchers:
             p.start()
-        self.assistant = assistant_module.Assistant(self.workspace, security_mode="low")
+        self.assistant = assistant_module.Assistant(self.workspace, security_mode=self.security_mode)
         return self
 
     def __exit__(self, *exc):

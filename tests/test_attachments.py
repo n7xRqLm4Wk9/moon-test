@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
@@ -57,13 +58,19 @@ class AttachParsingTests(unittest.TestCase):
             self.assertIn("not found", buf.getvalue())
 
     def test_paths_outside_the_project_are_refused(self):
-        with FakeModelHarness("ok") as h:
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                h.assistant.chat("@../../etc/passwd tell me")
-            system = h.model.calls[0]["messages"][0]["content"]
-            self.assertNotIn("USER-ATTACHED FILES", system)
-            self.assertIn("outside the working folder", buf.getvalue())
+        with tempfile.TemporaryDirectory() as outside:
+            secret = os.path.join(outside, "secret.txt")
+            _write(secret, "do not leak")
+            # medium mode: workspace is the ONLY allowed root, so the
+            # outside file is refused regardless of host OS layout
+            with FakeModelHarness("ok", security_mode="medium") as h:
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    h.assistant.chat("@" + os.path.abspath(secret) + " tell me")
+                system = h.model.calls[0]["messages"][0]["content"]
+                self.assertNotIn("USER-ATTACHED FILES", system)
+                self.assertNotIn("do not leak", system)
+                self.assertIn("outside the working folder", buf.getvalue())
 
     def test_email_addresses_do_not_attach(self):
         with FakeModelHarness("ok") as h:
