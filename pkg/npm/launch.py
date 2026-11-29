@@ -20,8 +20,19 @@ you touching anything, and your key/history survive because they were
 never inside the code tree.
 
 Every launch checks GitHub for the latest release and updates if one is
-available — no waiting period. Fail-soft: offline, you get the newest
-release already cached on disk; only fails if you've never fetched one.
+available — no waiting period. Fail-soft: offline or rate-limited, you
+get the newest release already cached on disk, silently (MOON_VERBOSE=1
+shows notices).
+
+Release integrity: the launcher verifies the downloaded ZIP against the
+SHA256SUMS release asset BEFORE extracting — a mismatch, a missing or
+malformed sums file is a refusal and the newest cached release starts
+instead (fail-closed). Only https to GitHub hosts is allowed; redirects
+to any other host are refused. A release published before the
+release-sums CI existed carries no SHA256SUMS and will not be installed
+by a verifying launcher — pin MOON_TAG=v2.2.3 style tags only if you
+accept running unverified code, and prefer waiting for the first sums-
+carrying release.
 
 Escape hatches:
     MOON_TAG=v2.2.0              pin a specific release
