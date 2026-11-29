@@ -4,6 +4,16 @@ A terminal AI coding assistant for Android (Termux) and Linux. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
+**v2.4.1** — Connectors: Moon's first native integration. `!connect
+github` gives the model typed, in-process access to the repo you're
+standing in (auto-detected from `origin`) — read issues, PRs, CI runs and
+releases from any role; create issues and comments and open PRs from
+build mode. Writes always ask y/N on your terminal — never unattended
+automation. `!pr` ships the session in one move: branch → commit → push
+→ PR, with a Conventional Commit and PR body written from the staged
+diff, and a `moon/pr-<timestamp>` branch cut instead of committing on
+`main`. The token lives in `config/connectors.env` (git-ignored,
+chmod 600) and never reaches a prompt, a tool output, a shell or a log.
 **v2.4.0** — Smarter tool use: native tool calling, a JSON-in-text
 protocol in between and Moon's tags as the always-works fallback — picked
 per model and cached on disk. New read-only `grep` (regex) and `glob`

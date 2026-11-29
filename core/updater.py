@@ -45,7 +45,7 @@ MOON_HOME = os.environ.get("MOON_HOME") or MOON_ROOT
 try:
     from config.settings import APP_VERSION
 except Exception:  # updater must never take Moon down
-    APP_VERSION = "2.4.0"
+    APP_VERSION = "2.4.1"
 
 REPO = "n7xRqLm4Wk9/moon-test"
 RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"

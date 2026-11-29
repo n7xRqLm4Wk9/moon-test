@@ -73,7 +73,7 @@
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal">
-          <h2>What’s new in 2.4.1 (unreleased)</h2>
+          <h2>What’s new in 2.4.1</h2>
           <ul>
             <li><strong>GitHub connector.</strong> <code>!connect github</code> — Moon gets typed, in-process access to the repo you’re standing in (auto-detected from <code>origin</code>): read issues, PRs, CI runs and releases from any role; create issues and comments and open PRs from build mode. Mutating tools ask <code>y/N</code> on your terminal before every call and are refused on non-interactive stdin. The token lives in <code>config/connectors.env</code> (chmod 600, git-ignored) and never reaches a prompt, a shell or a log. See <a href="#connectors">Connectors</a>.</li>
             <li><strong><code>!pr</code> — ship the session.</strong> Branch → commit → push → PR behind one <code>y</code>: stages the tree, writes a Conventional Commit and a PR body from the staged diff (one cheap model pass, deterministic fallback), pushes, and opens the PR when <code>gh</code> is on PATH — otherwise prints a paste-ready title and body. On <code>main</code>/<code>master</code> it cuts a <code>moon/pr-…</code> branch instead of committing there.</li>

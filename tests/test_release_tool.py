@@ -13,7 +13,7 @@ spec = importlib.util.spec_from_file_location("release", ROOT / "tools" / "relea
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
-OLD, NEW = "2.4.0", "9.9.9"
+OLD, NEW = "2.4.1", "9.9.9"
 
 
 class BumpContentTests(unittest.TestCase):

@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moon — Versions &amp; Downloads</title>
-  <meta name="description" content="Every Moon release in one place: v2.4.0 (latest), v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
+  <meta name="description" content="Every Moon release in one place: v2.4.1 (latest), v2.4.0, v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
   <meta name="theme-color" content="#060607">
   <meta property="og:title" content="Moon — Versions &amp; Downloads">
-  <meta property="og:description" content="Download Moon v2.4.0, v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
+  <meta property="og:description" content="Download Moon v2.4.1, v2.4.0, v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://n7xRqLm4Wk9.github.io/moon-test/versions.html">
   <meta property="og:image" content="https://n7xRqLm4Wk9.github.io/moon-test/og.jpg">
@@ -36,7 +36,7 @@
       <nav class="nav" id="nav" aria-label="Primary">
         <a href="index.html">Home</a>
         <a href="docs.html">Docs</a>
-        <a href="#v240">v2.4.0</a>
+        <a href="#v241">v2.4.1</a>
         <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
       <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Toggle menu">
@@ -54,14 +54,63 @@
 
     <div class="container version-list">
 
-      <article class="version-card version-latest reveal" id="v240">
+      <article class="version-card version-latest reveal" id="v241">
         <div class="version-head">
           <div>
-            <p class="version-number">v2.4.0</p>
+            <p class="version-number">v2.4.1</p>
             <p class="version-date">Latest release · this is what ships on this site</p>
           </div>
           <span class="pill pill-ok">LATEST</span>
         </div>
+        <h2 class="version-title">Connectors — GitHub joins Moon, plus <code>!pr</code></h2>
+        <ul class="version-notes">
+          <li><strong>GitHub connector.</strong> <code>!connect github</code> — typed, in-process access to the repo you&apos;re standing in (auto-detected from <code>origin</code>): read issues, PRs, CI runs and releases from any role; create issues and comments and open PRs from build mode.</li>
+          <li><strong>Writes always ask <code>y/N</code>.</strong> Before any mutating GitHub call Moon prints the exact action and waits for <code>y</code> — on non-interactive stdin the write is refused outright, in every role. No “assume yes” flag, ever.</li>
+          <li><strong>The token never leaves Moon.</strong> <code>config/connectors.env</code> (MOON_HOME-aware, git-ignored, chmod 600) — same convention as your OpenRouter key. Moon makes the HTTPS calls itself (stdlib urllib); nothing reaches a prompt, a tool output, a shell or a log. Verified against the API before it is saved; <code>!disconnect github</code> removes it.</li>
+          <li><strong><code>!pr</code> — ship the session.</strong> Branch → commit → push → PR behind one <code>y</code>: stages the tree, writes a Conventional Commit and a PR body from the staged diff (one cheap model pass, deterministic fallback), pushes with upstream tracking, and opens the PR when <code>gh</code> is on PATH — otherwise prints a paste-ready title and body.</li>
+          <li><strong>Never commits on <code>main</code>.</strong> <code>!pr</code> on <code>main</code>/<code>master</code> cuts a <code>moon/pr-&lt;timestamp&gt;</code> branch instead; on failure mid-flight your commits stay local with the exact recovery command printed.</li>
+          <li><strong>Network text is data.</strong> Issue/PR bodies from GitHub enter the prompt wrapped as untrusted data, same posture as @-attachments. Connector writes are logged to the change log (<code>!changes</code>). Windows git probes fixed (shell-free).</li>
+        </ul>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.4.1.zip">Download moon-v2.4.1.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.4.1" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <code class="clone-line">git clone --branch v2.4.1 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+        <details class="version-details">
+          <summary class="version-toggle">What changed in v2.4.1 <span class="chev" aria-hidden="true">⌄</span></summary>
+          <div class="version-changes">
+            <div>
+              <h3>Added since v2.4.0</h3>
+              <ul>
+                <li>GitHub connector — 7 read tools (repo, issues, issue view, PRs, PR view, CI status, releases) for every role + 3 write tools (issue create, comment, PR create), build mode only</li>
+                <li><code>!connect github</code> / <code>!disconnect github</code> / <code>!connectors</code> commands (+ <code>/connect</code>, <code>/disconnect</code>, <code>/connectors</code> aliases)</li>
+                <li><code>!pr</code> — branch → commit → push → PR behind one confirmation; Conventional Commit + PR body from the staged diff; paste-ready output when <code>gh</code> is missing</li>
+                <li><code>config/connectors.env</code> credential store (chmod 600, git-ignored) + <code>config/connectors.env.example</code>; token verified before saving</li>
+                <li>Connector tools wired into the native-tool and JSON-protocol valid sets; invisible to the model until connected</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Fixed since v2.4.0</h3>
+              <ul>
+                <li>Windows: <code>git_context</code> shelled out with <code>2&gt;/dev/null</code> — cmd.exe parses that as a redirect to <code>C:\dev\null</code>, so git never ran and <code>is_git_repo()</code> was always false (broke git awareness on Windows entirely)</li>
+                <li>Unquoted file paths in <code>git diff -- &lt;path&gt;</code> broke on paths with spaces</li>
+                <li>chmod assertion in connector tests is POSIX-only (semantics don’t exist on Windows)</li>
+                <li>22 new tests — connector roundtrip, role gating, y/N gating (non-tty refusal), HTTP error mapping, <code>!pr</code> end-to-end against a local bare remote; 638 total</li>
+              </ul>
+            </div>
+          </div>
+        </details>
+      </article>
+
+      <details class="version-card version-collapse reveal" id="v240">
+        <summary class="version-summary">
+          <span class="version-number">v2.4.0</span>
+          <span class="pill pill-warn">PREVIOUS</span>
+          <span class="version-summary-title">Smarter tool use</span>
+          <span class="version-chevron" aria-hidden="true">+</span>
+        </summary>
+        <div class="version-body">
+        <p class="version-date">November 2026 · the tool-use release</p>
         <h2 class="version-title">Smarter tool use — protocols, grep/glob, on-demand context</h2>
         <ul class="version-notes">
           <li><strong>Three tool protocols, picked per model.</strong> Native tool calling where the model supports it, a JSON-in-text protocol in between, and Moon’s tags as the always-works fallback — detected once per model, cached in <code>config/tool_protocol_cache.json</code>, honored on later turns. Models that reject <code>tools</code> are never offered them again.</li>
@@ -106,7 +155,8 @@
             </div>
           </div>
         </details>
-      </article>
+        </div>
+      </details>
 
       <details class="version-card version-collapse reveal" id="v230">
         <summary class="version-summary">
