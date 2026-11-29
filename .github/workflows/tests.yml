@@ -45,6 +45,7 @@ jobs:
       - name: Byte-compile every module
         run: python -m compileall -q ai core config main.py launch.py tools
       - name: Import the entry module
-        run: python -c "import main; print('import main: ok')"
+        run: |
+          python -c "import main; print('import main: ok')"
       - name: Run the suite
         run: python tools/ci_report.py
