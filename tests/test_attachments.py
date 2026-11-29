@@ -60,7 +60,8 @@ class AttachParsingTests(unittest.TestCase):
     def test_paths_outside_the_project_are_refused(self):
         # medium mode: workspace is the ONLY allowed root, so an absolute
         # path at the filesystem root is refused on every OS — no fs dependency
-        root_secret = os.path.join(os.path.abspath(os.sep), "moon-nonexistent-secret.txt")
+        root_secret = os.path.join(os.path.abspath(os.sep),
+                                   "moon-nonexistent-secret.txt").replace("\\", "/")
         with FakeModelHarness("ok", security_mode="medium") as h:
             if True:
                 buf = io.StringIO()

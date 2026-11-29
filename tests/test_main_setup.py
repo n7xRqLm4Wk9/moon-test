@@ -44,7 +44,7 @@ class TestSetupCompletion(unittest.TestCase):
              patch("builtins.open", mock_open()), \
              patch.object(main.os, "chmod") as chmod, \
              patch("builtins.input", return_value="sk-test"), \
-             patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
+             patch.dict(os.environ, {"OPENROUTER_API_KEY": "", "MOON_HOME": ""}):
             main.run_setup()
         self.assertIs(store.get_setting("setup_complete"), True)
         expected = os.path.join(os.path.dirname(os.path.abspath(main.__file__)),

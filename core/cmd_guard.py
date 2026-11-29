@@ -435,12 +435,33 @@ def _token_candidates(tok: str) -> list[str]:
 
 
 # ── 4. the checks ─────────────────────────────────────────────────────────────
+def _long_path(p: str) -> str:
+    """Expand Windows 8.3 short names to the long form (no-op elsewhere)."""
+    if os.name != "nt":
+        return p
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(512)
+        n = ctypes.windll.kernel32.GetLongPathNameW(p, buf, len(buf))
+        if n > len(buf) - 1:
+            buf = ctypes.create_unicode_buffer(n + 1)
+            n = ctypes.windll.kernel32.GetLongPathNameW(p, buf, len(buf))
+        if n:
+            return buf.value
+    except Exception:
+        pass
+    return p
+
+
 def _protected_roots(ctx: _Ctx) -> set[str]:
     home = os.path.realpath(ctx.vars.get("HOME") or os.path.expanduser("~"))
     roots = {"/", home, os.path.dirname(home), "/sdcard", "/storage",
              "/storage/emulated", "/storage/emulated/0", "/data", "/data/data"}
-    roots = {os.path.realpath(r) for r in roots} | roots
-    return {os.path.normcase(r) for r in roots}
+    resolved = set()
+    for r in roots:
+        for cand in {r, os.path.realpath(r), _long_path(os.path.realpath(r))}:
+            resolved.add(os.path.normcase(cand))
+    return resolved
 
 
 def _check_rm(args: list[str], ctx: _Ctx) -> str | None:
@@ -460,7 +481,9 @@ def _check_rm(args: list[str], ctx: _Ctx) -> str | None:
             if _GLOB_CHARS.search(full):                 # rm -rf ~/*  -> its parent dir
                 base = full[:_GLOB_CHARS.search(full).start()]
                 probe = os.path.normpath(base[: base.rfind("/") + 1] or "/")
-            candidates = {os.path.normcase(probe), os.path.normcase(os.path.realpath(probe))}
+            rp = os.path.realpath(probe)
+            candidates = {os.path.normcase(probe), os.path.normcase(rp),
+                          os.path.normcase(_long_path(rp))}
             if candidates & roots:
                 return f"refusing recursive delete of {probe}"
     return None

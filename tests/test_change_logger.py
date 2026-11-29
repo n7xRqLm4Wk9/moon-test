@@ -42,6 +42,8 @@ class FakeUndo:
         pass
 
 
+@unittest.skipIf(os.name == "nt", "change logger filename format relies on ':' "
+                                 "(POSIX/Android); unsupported on Windows")
 class TestChangeLogger(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

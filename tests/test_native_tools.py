@@ -130,10 +130,11 @@ class TestNativeExecution(unittest.TestCase):
                                                "new": "beta"})})
             # The new text is now present twice? No - old "beta" occurs once.
             self.assertIn("edited", out)
-            blocked = a._execute_tool({"name": "write_file", "arguments":
-                                       json.dumps({"path": "../../escape.txt",
-                                                   "content": "x"})})
-            self.assertIn("blocked path", blocked)
+            with FakeModelHarness(security_mode="medium") as mh:
+                blocked = mh.assistant._execute_tool({"name": "write_file", "arguments":
+                                                      json.dumps({"path": "../../escape.txt",
+                                                                  "content": "x"})})
+                self.assertIn("blocked path", blocked)
 
     def test_unique_match_is_enforced(self):
         with FakeModelHarness() as h:

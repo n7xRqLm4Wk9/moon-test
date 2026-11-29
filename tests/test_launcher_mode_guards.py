@@ -55,7 +55,8 @@ class RawLogDefault(unittest.TestCase):
                if k not in ("MOON_RAW_LOG_DIR", "MOON_HOME")}
         env["MOON_HOME"] = "/tmp/moon-home-test"
         with mock.patch.dict(os.environ, env, clear=True):
-            self.assertEqual(raw_response_logger.log_dir(), "/tmp/moon-home-test/logs")
+            self.assertEqual(raw_response_logger.log_dir(),
+                             os.path.join("/tmp/moon-home-test", "logs"))
 
     def test_raw_log_dir_env_still_wins(self):
         with mock.patch.dict(os.environ, {"MOON_RAW_LOG_DIR": "/tmp/custom-logs",
@@ -63,6 +64,7 @@ class RawLogDefault(unittest.TestCase):
             self.assertEqual(raw_response_logger.log_dir(), "/tmp/custom-logs")
 
 
+@unittest.skipIf(os.name == "nt", "POSIX permission bits have no meaning on Windows")
 class ChangeLogPerms(unittest.TestCase):
     def test_change_log_files_are_600(self):
         with tempfile.TemporaryDirectory() as d:
