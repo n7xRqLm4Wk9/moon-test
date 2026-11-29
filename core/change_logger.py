@@ -130,7 +130,7 @@ def recent(limit: int = 10) -> list[tuple[str, str, str]]:
     """Return (filename, kind, summary) for the newest entries."""
     with _LOCK:
         try:
-            paths = sorted(glob.glob(os.path.join(LOG_DIR, "log:*")),
+            paths = sorted(glob.glob(os.path.join(LOG_DIR, "log*")),
                            key=os.path.getmtime, reverse=True)
         except OSError:
             return []

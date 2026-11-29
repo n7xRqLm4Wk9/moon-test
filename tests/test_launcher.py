@@ -285,17 +285,17 @@ class MoonHomeEnv(unittest.TestCase):
                        {"MOON_HOME": "/tmp/moonhome-test"})
         home, workspace = out.splitlines()
         self.assertEqual(home, "/tmp/moonhome-test")
-        self.assertEqual(workspace, "/tmp/moonhome-test/workspace")
+        self.assertEqual(workspace, os.path.join("/tmp/moonhome-test", "workspace"))
 
     def test_session_db_honors_moon_home(self):
         out = self._py("from core import session_store; print(session_store.DEFAULT_DB_PATH)",
                        {"MOON_HOME": "/tmp/moonhome-test"})
-        self.assertEqual(out, "/tmp/moonhome-test/config/session.db")
+        self.assertEqual(out, os.path.join("/tmp/moonhome-test", "config", "session.db"))
 
     def test_change_logger_honors_moon_home(self):
         out = self._py("from core import change_logger; print(change_logger.LOG_DIR)",
                        {"MOON_HOME": "/tmp/moonhome-test"})
-        self.assertEqual(out, "/tmp/moonhome-test/logs")
+        self.assertEqual(out, os.path.join("/tmp/moonhome-test", "logs"))
 
     def test_defaults_unchanged_without_env(self):
         out = self._py("import config.settings as s; print(s.MOON_HOME == s.MOON_ROOT)",

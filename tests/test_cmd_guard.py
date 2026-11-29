@@ -209,9 +209,10 @@ class TestInterpreters(GuardCase):
 
 class TestRecursiveDelete(GuardCase):
     def test_catastrophic_targets_refused_in_every_mode(self):
+        home_cased = self.home.replace("\\", "/")
         for cmd in ["rm -rf /", "rm -rf /*", "rm -rf ~", "rm -rf ~/*", "rm -rf $HOME",
                     "rm -rf /sdcard", "rm -rf /sdcard/*", "rm -fr /", "rm -r --force /",
-                    f"rm -rf {self.home}"]:
+                    f"rm -rf {home_cased}"]:
             for mode in ("strict", "low"):
                 with self.subTest(cmd=cmd, mode=mode):
                     self.assertBlocked(cmd, mode)

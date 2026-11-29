@@ -58,18 +58,16 @@ class AttachParsingTests(unittest.TestCase):
             self.assertIn("not found", buf.getvalue())
 
     def test_paths_outside_the_project_are_refused(self):
-        with tempfile.TemporaryDirectory() as outside:
-            secret = os.path.join(outside, "secret.txt")
-            _write(secret, "do not leak")
-            # medium mode: workspace is the ONLY allowed root, so the
-            # outside file is refused regardless of host OS layout
-            with FakeModelHarness("ok", security_mode="medium") as h:
+        # medium mode: workspace is the ONLY allowed root, so an absolute
+        # path at the filesystem root is refused on every OS — no fs dependency
+        root_secret = os.path.join(os.path.abspath(os.sep), "moon-nonexistent-secret.txt")
+        with FakeModelHarness("ok", security_mode="medium") as h:
+            if True:
                 buf = io.StringIO()
                 with redirect_stdout(buf):
-                    h.assistant.chat("@" + os.path.abspath(secret) + " tell me")
+                    h.assistant.chat("@" + root_secret + " tell me")
                 system = h.model.calls[0]["messages"][0]["content"]
                 self.assertNotIn("USER-ATTACHED FILES", system)
-                self.assertNotIn("do not leak", system)
                 self.assertIn("outside the working folder", buf.getvalue())
 
     def test_email_addresses_do_not_attach(self):

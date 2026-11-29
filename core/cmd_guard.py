@@ -30,6 +30,7 @@ from __future__ import annotations
 import glob
 import itertools
 import os
+import posixpath
 import re
 import shlex
 from dataclasses import dataclass
@@ -389,7 +390,8 @@ def _targets(variant: str, ctx: _Ctx) -> list[str]:
 
 def _check_resolved(target: str, ctx: _Ctx) -> str | None:
     # a literal POSIX device path typed on any platform is device-safe by name
-    if os.path.normpath(target) in SAFE_DEVICE_FILES:
+    posix_target = posixpath.normpath(target.replace("\\", "/"))
+    if posix_target in SAFE_DEVICE_FILES:
         return None
     p = _abs(target, ctx)
     if os.path.normpath(p) in SAFE_DEVICE_FILES:
