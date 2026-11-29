@@ -57,6 +57,8 @@
         <p class="docs-toc-title">ON THIS PAGE</p>
         <a href="#whats-new">What’s new</a>
         <a href="#modes">Agent modes (!mode)</a>
+        <a href="#local-models">Local models (Ollama)</a>
+        <a href="#plugins">Plugins</a>
         <a href="#attachments">Attachments (@)</a>
         <a href="#install">Install &amp; platforms</a>
         <a href="#security">Security modes</a>
@@ -78,6 +80,8 @@
             <li><strong>Long sessions keep their context.</strong> Past ~1k tokens of rolling digest, Moon makes one cheap model pass to summarize older history instead of dropping it. Short sessions never touch the network for this.</li>
             <li><strong>Fusion and REVIEW verify for real.</strong> Fixed internal tools — syntax checks, project tests, a cross-file consistency check with a targeted repair pass — produce evidence-based PASS/FAIL. A FAIL never reports unverified success; the single model takes over instead.</li>
             <li><strong>Release integrity, end to end.</strong> The updater and both launchers verify the release ZIP against <code>SHA256SUMS</code> before installing — GitHub hosts only, ETag-aware, fail-closed. A mismatch is a refusal, never an install.</li>
+            <li><strong>Local models, first-class.</strong> <code>!model local</code> discovers your Ollama models (via <code>MOON_OLLAMA_URL</code>, default <code>localhost:11434</code>) and registers them as <code>l1…lN</code> — same REPL, same protocols, no API key, always <code>$0.00</code>. See <a href="#local-models">Local models</a>.</li>
+            <li><strong>MCP-ish plugins.</strong> Tools from GitHub repos shipping a <code>moon-plugin.json</code> — installed disabled, enabled only via an explicit <code>!plugin enable</code>; argv subprocess, scrubbed environment, 1–60s timeout, 8 KB output cap. See <a href="#plugins">Plugins</a>.</li>
           </ul>
           <h3>Earlier in 2.3.0</h3>
           <ul>
@@ -232,6 +236,37 @@ moon doctor</code></pre>
           </div>
         </section>
 
+        <section id="local-models" class="docs-section reveal in">
+          <h2>Local models (Ollama)</h2>
+          <p>Moon runs models served on your own machine — no OpenRouter key needed for them, and <code>$0.00</code> in <code>!cost</code>. Everything else is identical to a cloud model: same REPL, same protocols, same fixed-verification gates.</p>
+          <pre class="docs-pre"><code>ollama serve          # if it isn't already running
+ollama pull qwen2.5-coder:7b
+moon
+!model local          # discovers installed models, registers l1…lN
+!model l2             # select one, exactly like any other model</code></pre>
+          <p>Set <code>MOON_OLLAMA_URL</code> to point at another host (default <code>http://localhost:11434</code>); a bare host or an <code>/v1</code>-suffixed base both work — e.g. a laptop on your Wi-Fi. Local models are never offered native tool calling, and the <code>l*</code> keys are volatile: they never become your saved default. If nothing is listening, <code>!model local</code> tells you what to start instead of hanging.</p>
+        </section>
+
+        <section id="plugins" class="docs-section reveal in">
+          <h2>Plugins (MCP-ish)</h2>
+          <p>Moon can load extra <em>tools</em> from third-party plugins — repositories on GitHub that ship a <code>moon-plugin.json</code> at the root describing each tool (name, description, JSON-Schema parameters, the argv to run, a timeout).</p>
+          <pre class="docs-pre"><code>!plugin list                          # what's installed
+!plugin install octocat/moon-hello    # GitHub only; always installed disabled
+!plugin info moon-hello
+!plugin enable moon-hello             # explicit opt-in — tools only now
+!plugin disable moon-hello
+!plugin remove moon-hello</code></pre>
+          <p>Fail-closed by design:</p>
+          <ul>
+            <li><strong>GitHub hosts only.</strong> Install fetches a ZIP with a 5 MB / 300-member / 1 MB-per-file cap and safe-extracts it. Traversal, symlinks and absolute paths are refused before a single byte is written.</li>
+            <li><strong>Tools only</strong> — a plugin can never add commands, hooks or modes.</li>
+            <li><strong>Install is always disabled</strong>; <code>!plugin enable</code> is the only way a plugin gets to run. State lives in <code>config/plugins.json</code>, plugins under <code>plugins/</code> — both git-ignored.</li>
+            <li><strong>Tools appear in the native specs (OpenAI/Anthropic) and the JSON protocol only after enabling.</strong> Core tools always win name collisions; an earlier-installed plugin wins over a later one.</li>
+            <li><strong>Execution is argv (no shell)</strong> with a scrubbed environment (<code>PATH</code>, <code>HOME</code>, <code>MOON_HOME</code>, <code>MOON_PLUGIN_DIR</code>, locale) — no API keys — plus a per-tool timeout (1–60 s) and an 8 KB output cap.</li>
+            <li><strong>Read-only roles can't run plugin tools either</strong> — CHAT/PLAN/REVIEW see them blocked, same as core writing tools.</li>
+          </ul>
+        </section>
+
         <section id="commands" class="docs-section reveal in">
           <h2>Command reference</h2>
           <p>Plain English first — commands are optional power-ups, each one <code>!</code> away:</p>
@@ -242,6 +277,8 @@ moon doctor</code></pre>
             <div class="command-line"><span class="cmd">!changes [n]</span><span>review the last n logged actions</span></div>
             <div class="command-line"><span class="cmd">!undo</span><span>revert the last AI changes</span></div>
             <div class="command-line"><span class="cmd">!model</span><span>switch model mid-session</span></div>
+            <div class="command-line"><span class="cmd">!model local</span><span>discover Ollama models, register l1…lN — no key, $0</span></div>
+            <div class="command-line"><span class="cmd">!plugin &lt;list|install|enable|disable|remove|info&gt;</span><span>MCP-ish tools from GitHub — off until you enable them</span></div>
             <div class="command-line"><span class="cmd">!mode [chat|plan|build|review|auto]</span><span>pick Moon's role — chat · plan (never silently implements) · build · review (read-only QA) · auto routing; persists until changed</span></div>
             <div class="command-line"><span class="cmd">!security low|medium|high</span><span>device access level (restart to apply)</span></div>
             <div class="command-line"><span class="cmd">!websearch</span><span>let the model search the web (small OpenRouter cost, off by default)</span></div>
@@ -267,7 +304,7 @@ moon doctor</code></pre>
 - type: command
 - summary: python -m pytest -q
 - output: 8 passed</code></pre>
-          <p><code>!changes 25</code> reviews the last 25 entries · <code>!undo</code> reverts the most recent AI changes · both are local, no account needed.</p>
+          <p><code>!changes 25</code> reviews the last 25 entries · <code>!undo</code> reverts the most recent AI changes · both are local, no account needed. On Windows, where <code>:</code> is not legal in a filename, the look-alike <code>꞉</code> colon is used (like the <code>⁄</code> for <code>/</code>).</p>
         </section>
 
         <section id="troubleshooting" class="docs-section reveal in">

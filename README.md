@@ -77,6 +77,10 @@ inside the active working folder.
 - **Built-in test runner, linter, git status/diff, undo, cost tracking**
 - **50+ models** via OpenRouter — free agentic/coding models by default, or
   bring your own OpenAI/Anthropic/Gemini/custom API key
+- **Local models via Ollama** — `!model local` discovers your installed
+  models and registers `l1…lN`; no key, $0.00 in `!cost`
+- **MCP-ish plugins** — extra tools from GitHub repos, installed
+  disabled and only usable after an explicit `!plugin enable`
 
 ## Install (Termux or Linux)
 
@@ -196,6 +200,7 @@ Prefix any project path with `@` and Moon reads it as part of the turn:
 | Command | Description |
 |---|---|
 | `!model` | Switch the active model |
+| `!model local` | Discover Ollama models and register them as `l1…lN` (no key, $0) |
 | `!default <n>` | Set and save a default model |
 | `!status` | Model, security mode, branch, file count, cost |
 | `!cost` | Token/cost summary for this session |
@@ -221,6 +226,7 @@ Prefix any project path with `@` and Moon reads it as part of the turn:
 | `!searchmode true/false` | Toggle automatic URL/GitHub-file fetching (free) |
 | `!websearch true/false` | Toggle model-driven live web search (**costs credits**) |
 | `!fusion <on\|off\|auto\|planner <k>\|executor <k>\|status>` | Multi-model planner/executor mode |
+| `!plugin <list\|install <owner/repo>\|enable <name>\|disable <name>\|remove <name>\|info <name>>` | MCP-ish plugins from GitHub — installed disabled, opt-in |
 | `!mode [chat\|plan\|build\|review\|auto]` | Pick Moon's role — `auto` (default) routes casual talk to chat and work to build; `plan` never implements, `review` is read-only QA, `chat` is pure conversation; persists until changed |
 | `!security [low\|medium\|high]` | View or change the security mode |
 | `!clear` | Clear conversation history |
@@ -286,7 +292,9 @@ timezone use the look-alike `∕` character; they still read `dd/mm/yy` and
 
 Several changes in the same second share one file, each as a separate
 entry. `!changes` prints the newest ones; `!changes 25` prints more. Set
-`MOON_CHANGE_LOG=0` to turn logging off.
+`MOON_CHANGE_LOG=0` to turn logging off. On Windows, where `:` is not a
+legal filename character, the same format uses the look-alike `꞉` colon
+instead (like the ⁄ used for `/`).
 
 ## Remote access (Discord / Telegram / Acode)
 
@@ -393,6 +401,28 @@ can't fix a file after 3 tries, Moon
 makes exactly one escalated attempt on a stronger free coding model
 before giving up — paid models are never auto-selected.
 
+## Local models (Ollama)
+
+Moon runs models served on your own machine — no OpenRouter key needed
+for them and $0.00 in `!cost`, everything else identical to a cloud
+model: same REPL, same protocols (native → JSON → tags), same
+fixed-verification gates.
+
+```bash
+ollama serve          # if it isn't already running
+ollama pull qwen2.5-coder:7b
+moon
+!model local          # discovers installed models, registers l1…lN
+!model l2             # select one, exactly like any other model
+```
+
+Set `MOON_OLLAMA_URL` to point at another host (default
+`http://localhost:11434`); a bare host or an `/v1`-suffixed base both
+work. Local models are never offered native tool calling, and the
+`l*` keys are volatile — they never become your saved default.
+If nothing is listening, `!model local` tells you what to start instead
+of hanging.
+
 ## Timeouts and streaming
 
 Long file generations on slow free models can take a while. Moon reads
@@ -456,6 +486,39 @@ priority.
 | `ANTHROPIC_API_KEY` | Direct Anthropic models |
 | `GEMINI_API_KEY` | Direct Gemini models |
 | `API_CUSTOM` + `API_CUSTOM_KEY` | Any OpenAI-compatible custom endpoint |
+
+## Plugins (MCP-ish, GitHub-sourced)
+
+Moon can load tools from third-party plugins — repositories on GitHub
+that ship a `moon-plugin.json` at the root describing extra tools
+(name, description, JSON-Schema parameters, the argv to run, a timeout).
+
+```
+!plugin list                          # what's installed
+!plugin install octocat/moon-hello    # GitHub only; always installed disabled
+!plugin info moon-hello
+!plugin enable moon-hello             # explicit opt-in — tools only now
+!plugin disable moon-hello
+!plugin remove moon-hello
+```
+
+The rules, fail-closed by design:
+
+- **GitHub hosts only.** Install fetches a ZIP with a 5 MB archive /
+  300-member / 1 MB-per-file cap and safe-extracts it — traversal,
+  symlinks and absolute paths are refused.
+- **Tools only** — a plugin can never add commands, hooks or modes.
+- **Install is always disabled**; `!plugin enable` is the only way a
+  plugin gets to run. The state file and the plugins directory live in
+  the Moon folder and are git-ignored.
+- **Tools appear in the native specs (OpenAI/Anthropic) and the JSON
+  protocol only after enabling** — core tools always win name collisions,
+  and earlier installs win between plugins.
+- **Execution is argv (no shell)** with a scrubbed environment
+  (`PATH`, `HOME`, `MOON_HOME`, `MOON_PLUGIN_DIR`, locale) — no API keys —
+  plus a per-tool timeout (1–60 s) and an 8 KB output cap.
+- **Read-only roles can't run plugin tools either** — CHAT/PLAN/REVIEW
+  see them as blocked, same as core writing tools.
 
 ## Development
 
