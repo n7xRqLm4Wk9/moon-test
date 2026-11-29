@@ -234,3 +234,38 @@ class ProtocolPersistenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolsStatsTests(unittest.TestCase):
+    """!tools stats surfaces the per-model protocol cache + misfires."""
+
+    def _stub(self, cache, misfires):
+        import types
+        inst = assistant_module.Assistant.__new__(assistant_module.Assistant)
+        inst.config = types.SimpleNamespace(tools_mode="auto")
+        inst._active_role = "build"
+        inst._protocol_cache = dict(cache)
+        inst._json_misfires = dict(misfires)
+        return inst
+
+    def test_stats_lists_cached_models_and_misfires(self):
+        inst = self._stub({"m/a": "native", "m/b": "tags"}, {"m/b": 2})
+        out = inst._tools_stats()
+        self.assertIn("m/a", out)
+        self.assertIn("m/b", out)
+        self.assertIn("native", out)
+        self.assertIn("tags", out)
+        self.assertIn("2 JSON misfires", out)
+
+    def test_stats_renders_with_empty_cache(self):
+        inst = self._stub({}, {})
+        out = inst._tools_stats()
+        self.assertIn("current", out)
+        self.assertIn("order: native", out)
+
+    def test_dispatch_routes_stats(self):
+        inst = self._stub({"m/c": "json"}, {})
+        with patch.object(assistant_module, "get_active_model", return_value="m/c"):
+            out = inst._tools_stats()
+        self.assertIn("m/c", out)
+        self.assertIn("json", out)

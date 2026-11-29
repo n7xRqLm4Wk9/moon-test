@@ -8,7 +8,8 @@ from ai.native_tools import (openai_tools, parse_arguments,
                              supports_native_tools,
                              JSON_PROTOCOL_PROMPT, json_calls_from,
                              looks_like_broken_tool_json,
-                             load_protocol_cache, save_protocol)
+                             load_protocol_cache, save_protocol,
+                             protocol_cache_path)
 from ai.openrouter_client import (call_openrouter, clear_reply_meta, reply_meta,  # noqa: F401
                                   search_models, test_connection,
                                   NativeResult, StreamInterrupted, ToolsUnsupported)
@@ -698,7 +699,7 @@ def _help_groups():
             ("!security low|medium|high", "device access level"),
             ("!searchmode true/false", "fetch links you paste"),
             ("!websearch true/false", "let the model search (costs credits)"),
-            ("!tools auto|on|off", "native tools vs tag mode"),
+            ("!tools auto|on|off|stats", "protocol per model · tag fallback"),
             ("!subagents on|off", "parallel helper reports (max 3)"),
             ("!cost [limit <usd|off>]", "token estimate, cost, soft spend limit"),
             ("!git", "branch, status, diff"),
@@ -1446,8 +1447,10 @@ class Assistant:
                 self.session.set_setting("tools_mode", mode)
                 self._log_change("setting", f"tools {mode}")
                 return f"{GRN}  ✓ native tools: {mode}{RST} {DIM}(saved){RST}"
+            if mode == "stats":
+                return self._tools_stats()
             state = self.config.tools_mode
-            return (f"  native tools: {OR}{state}{RST}  {DIM}(!tools auto|on|off){RST}\n"
+            return (f"  native tools: {OR}{state}{RST}  {DIM}(!tools auto|on|off · stats){RST}\n"
                     f"{DIM}  auto uses tools on z-ai/, anthropic/, openai/ and direct claude-/gpt- models; "
                     f"other models keep tag mode.{RST}")
         if low.startswith("!subagents"):
@@ -3644,6 +3647,27 @@ class Assistant:
             self._note_checkpoint(files=[path])
             return f"{GRN}  ✓{RST} {WB}deleted: {path}{RST}"
         return f"{DIM}  [cancelled]{RST}"
+
+    # ── !tools stats: which protocol each model actually uses ───────────────
+    def _tools_stats(self) -> str:
+        model = get_active_model()
+        current = self._protocol_for(model)
+        rows = [(model, current, self._json_misfires.get(model, 0), True)]
+        for m, proto in sorted(self._protocol_cache.items()):
+            if m != model:
+                rows.append((m, proto, self._json_misfires.get(m, 0), False))
+        width = max(len(m) for m, *_ in rows) + 2
+        lines = [f"{ACCENT}  Tool protocol — per model{RST}",
+                 f"{DIM}  order: native → json → tags · tags is the safe floor · "
+                 f"read-only roles always tags{RST}", ""]
+        for m, proto, misfires, is_current in rows:
+            star = f" {DIM}← current{RST}" if is_current else ""
+            mf = f"  {DIM}({misfires} JSON misfire{'s' if misfires != 1 else ''} this session){RST}" \
+                 if misfires else ""
+            lines.append(f"  {WB}{m:<{width}}{RST}{OR}{proto}{RST}{star}{mf}")
+        lines += ["", f"{DIM}  cache: {protocol_cache_path()}{RST}",
+                  f"{DIM}  change with !tools auto|on|off · !tools stats after a turn to see it{RST}"]
+        return "\n".join(lines)
 
     # ── Help ─────────────────────────────────────────────────────────────────────
     def _help(self, full: bool = False) -> str:
