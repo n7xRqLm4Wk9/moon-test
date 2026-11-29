@@ -54,6 +54,7 @@ class TestUndoManager(unittest.TestCase):
         self.assertIn("undone", restarted.undo())
         self.assertEqual(self.read(p1), "original\n")
 
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits have no meaning on Windows")
     def test_backup_and_manifest_are_private(self):
         u = UndoManager(self.ws1)
         p = self.target(self.ws1)
