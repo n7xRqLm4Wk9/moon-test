@@ -59,6 +59,7 @@
         <a href="#modes">Agent modes (!mode)</a>
         <a href="#local-models">Local models (Ollama)</a>
         <a href="#plugins">Plugins</a>
+        <a href="#connectors">Connectors (GitHub)</a>
         <a href="#custom-commands">Custom commands</a>
         <a href="#attachments">Attachments (@)</a>
         <a href="#install">Install &amp; platforms</a>
@@ -72,6 +73,11 @@
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal">
+          <h2>What’s new in 2.4.1 (unreleased)</h2>
+          <ul>
+            <li><strong>GitHub connector.</strong> <code>!connect github</code> — Moon gets typed, in-process access to the repo you’re standing in (auto-detected from <code>origin</code>): read issues, PRs, CI runs and releases from any role; create issues and comments and open PRs from build mode. Mutating tools ask <code>y/N</code> on your terminal before every call and are refused on non-interactive stdin. The token lives in <code>config/connectors.env</code> (chmod 600, git-ignored) and never reaches a prompt, a shell or a log. See <a href="#connectors">Connectors</a>.</li>
+            <li><strong><code>!pr</code> — ship the session.</strong> Branch → commit → push → PR behind one <code>y</code>: stages the tree, writes a Conventional Commit and a PR body from the staged diff (one cheap model pass, deterministic fallback), pushes, and opens the PR when <code>gh</code> is on PATH — otherwise prints a paste-ready title and body. On <code>main</code>/<code>master</code> it cuts a <code>moon/pr-…</code> branch instead of committing there.</li>
+          </ul>
           <h2>What’s new in 2.4.0</h2>
           <ul>
             <li><strong>Three tool protocols, picked per model.</strong> Native tool calling where the model supports it, a JSON-in-text protocol in between, and Moon’s tag grammar as the always-works fallback — detected once per model, cached in <code>config/tool_protocol_cache.json</code>. A model that rejects <code>tools</code> is never offered them again.</li>
@@ -269,6 +275,40 @@ moon
           </ul>
         </section>
 
+        <section id="connectors" class="docs-section reveal">
+          <h2>Connectors (GitHub)</h2>
+          <p>First-class integrations, native to Moon and called in-process — no plugins, no subprocess, no token in a prompt. One command to connect, and Moon works on the GitHub repo your working folder points at:</p>
+          <pre class="docs-pre"><code>!connect github      # paste a token; it verifies against the API before saving
+!connectors          # status — connected as @you · target repo · live tools
+!disconnect github   # remove the stored token</code></pre>
+          <h3>Credentials</h3>
+          <ul>
+            <li>Stored in <code>config/connectors.env</code> (inside <code>MOON_HOME</code> when set) — git-ignored, chmod 600, same convention as <code>api_key.env</code>.</li>
+            <li>Fine-grained PAT: Contents (read) · Issues (read+write) · Pull requests (read+write) · Actions (read) · Metadata (read) — or a classic PAT with <code>repo</code>.</li>
+            <li>The token never reaches a prompt, a tool output, a shell or a log. Moon makes the HTTPS calls itself (stdlib urllib).</li>
+            <li><code>config/connectors.env.example</code> shows the format; <code>.gitignore</code> already covers the live file.</li>
+          </ul>
+          <h3>Tools the model gains</h3>
+          <ul>
+            <li><strong>Read (any role):</strong> <code>github_repo</code> (description, default branch, stars, open-issue count), <code>github_issues</code> (PRs excluded), <code>github_issue_view</code> (issue + 5 newest comments), <code>github_prs</code>, <code>github_pr_view</code> (mergeable state, diff stats, changed files), <code>github_ci_status</code> (latest Actions runs, optional branch), <code>github_releases</code>.</li>
+            <li><strong>Write (build mode only):</strong> <code>github_issue_create</code>, <code>github_comment</code> (issues and PRs), <code>github_pr_create</code> (head defaults to your current branch, base to the repo default).</li>
+            <li><strong>Every write asks <code>y/N</code> on your terminal</strong> before any network call — when stdin isn’t interactive the write is refused, in any role, always. There is no “assume yes” flag.</li>
+            <li>Issue and comment bodies from the network enter the prompt as <strong>untrusted data</strong> (<code>&lt;&lt;&lt;BEGIN GITHUB CONTENT&gt;&gt;&gt;</code>-wrapped), same posture as @-attachments.</li>
+            <li>No GitHub remote in the folder → repo tools report that instead of guessing. Tools are invisible to the model until you’re connected.</li>
+            <li>Connector writes are logged to the change log (<code>!changes</code>) like any other Moon action.</li>
+          </ul>
+          <h3><code>!pr</code> — ship the session</h3>
+          <p>One command from “done coding” to an open PR:</p>
+          <pre class="docs-pre"><code>!pr</code></pre>
+          <ul>
+            <li>Shows the plan first: branch, files to be committed, how many unpushed commits go out, whether <code>gh</code> is on PATH. One <code>y</code> ships; <code>n</code> or no TTY → nothing happens.</li>
+            <li>Stages the tree, writes a Conventional Commit subject and PR body from the staged diff (one cheap model pass; deterministic fallback), commits, pushes with upstream tracking.</li>
+            <li>With <code>gh</code> on PATH: opens the PR and prints its URL. Without it: prints a paste-ready title and body for github.com/new/pull.</li>
+            <li>On <code>main</code>/<code>master</code> it creates <code>moon/pr-&lt;timestamp&gt;</code> first — it will not commit on the default branch.</li>
+            <li>On failure mid-flight (push rejected, <code>gh</code> error) your commits stay local with the exact recovery command printed.</li>
+          </ul>
+        </section>
+
         <section id="custom-commands" class="docs-section reveal">
           <h2>Custom slash commands</h2>
           <p>Your own <code>!&lt;name&gt;</code> commands — markdown prompt templates, in the spirit of Claude Code's custom commands. Put them in <code>.moon/commands/&lt;name&gt;.md</code> (project) or <code>&lt;MOON_HOME&gt;/commands/&lt;name&gt;.md</code> (user-global):</p>
@@ -299,6 +339,9 @@ Focus on correctness and secrets.</code></pre>
             <div class="command-line"><span class="cmd">!model</span><span>switch model mid-session</span></div>
             <div class="command-line"><span class="cmd">!model local</span><span>discover Ollama models, register l1…lN — no key, $0</span></div>
             <div class="command-line"><span class="cmd">!plugin &lt;list|install|enable|disable|remove|info&gt;</span><span>MCP-ish tools from GitHub — off until you enable them</span></div>
+            <div class="command-line"><span class="cmd">!connect github</span><span>typed GitHub access — issues, PRs, CI, releases; writes ask y/N</span></div>
+            <div class="command-line"><span class="cmd">!connectors</span><span>connector status — connected account, target repo, live tools</span></div>
+            <div class="command-line"><span class="cmd">!pr</span><span>commit → push → PR from the session, one y/N to ship</span></div>
             <div class="command-line"><span class="cmd">!compact [focus]</span><span>fold the conversation into the session digest now</span></div>
             <div class="command-line"><span class="cmd">!retry [model]</span><span>re-run the last turn (model pin for that turn only)</span></div>
             <div class="command-line"><span class="cmd">!mode [chat|plan|build|review|auto]</span><span>pick Moon's role — chat · plan (never silently implements) · build · review (read-only QA) · auto routing; persists until changed</span></div>

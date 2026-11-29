@@ -114,7 +114,7 @@ VALID_TOOL_NAMES = frozenset(name for name, _desc, _schema in TOOL_SPECS)
 
 
 def _valid_tool_names() -> set:
-    return set(VALID_TOOL_NAMES) | plugin_tool_names()
+    return set(VALID_TOOL_NAMES) | plugin_tool_names() | connector_tool_names()
 PROTOCOLS = ("native", "json", "tags")
 
 
@@ -177,9 +177,15 @@ def json_protocol_prompt() -> str:
     Same contract, same order — plugins add to the menu, never change it."""
     try:
         from core.plugins import enabled_tools
-        extra = enabled_tools()
+        extra = list(enabled_tools())
     except Exception:
         extra = []
+    try:
+        from core.connectors import connector_specs
+        extra += [{"name": n, "description": d, "parameters": sc}
+                  for n, d, sc in connector_specs()]
+    except Exception:
+        pass
     if not extra:
         return JSON_PROTOCOL_PROMPT
     listing = " · ".join(
@@ -267,6 +273,11 @@ def _all_specs() -> list:
         extra = [(t["name"], t["description"], t["parameters"]) for t in enabled_tools()]
     except Exception:
         extra = []
+    try:
+        from core.connectors import connector_specs
+        extra += connector_specs()
+    except Exception:
+        pass
     return list(TOOL_SPECS) + extra
 
 
@@ -274,6 +285,14 @@ def plugin_tool_names() -> set:
     try:
         from core.plugins import enabled_tool_names
         return enabled_tool_names()
+    except Exception:
+        return set()
+
+
+def connector_tool_names() -> set:
+    try:
+        from core.connectors import connector_tool_names as _names
+        return _names()
     except Exception:
         return set()
 

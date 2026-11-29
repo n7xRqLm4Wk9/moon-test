@@ -81,6 +81,9 @@ inside the active working folder.
   models and registers `l1…lN`; no key, $0.00 in `!cost`
 - **MCP-ish plugins** — extra tools from GitHub repos, installed
   disabled and only usable after an explicit `!plugin enable`
+- **GitHub connector** — typed access to issues, PRs, CI runs and releases
+  (read tools for every role); mutating tools ask y/N on your terminal
+  every single time — never unattended automation
 
 ## Install (Termux or Linux)
 
@@ -229,6 +232,10 @@ Prefix any project path with `@` and Moon reads it as part of the turn:
 | `!plugin <list\|install <owner/repo>\|enable <name>\|disable <name>\|remove <name>\|info <name>>` | MCP-ish plugins from GitHub — installed disabled, opt-in |
 | `!compact [focus]` | Fold the conversation into the session digest now (optional keep-hint) |
 | `!retry [model]` | Re-run the last turn — model key pins the re-run to that turn only |
+| `!connect github` | Connect GitHub (issues, PRs, CI, releases) for this install |
+| `!connectors` | Connector status — what's live and which repo it targets |
+| `!disconnect github` | Remove the stored GitHub token |
+| `!pr` | Commit → push → open a PR from the session — one y/N to ship |
 | `!mode [chat\|plan\|build\|review\|auto]` | Pick Moon's role — `auto` (default) routes casual talk to chat and work to build; `plan` never implements, `review` is read-only QA, `chat` is pure conversation; persists until changed |
 | `!security [low\|medium\|high]` | View or change the security mode |
 | `!clear` | Clear conversation history |
@@ -553,6 +560,51 @@ placeholder, the arguments are appended. Rules, fail-closed:
   on demand (with an optional keep-hint), and re-run the last turn.
 - `@-mentions inside the `.md` body are literal text; `@-mentions in the
   arguments attach normally.
+
+## Connectors (GitHub)
+
+Moon can talk to GitHub directly — no plugins, no copy-paste.
+
+```bash
+!connect github      # interactive: paste a token, it verifies and stores it
+!connectors          # status: connected as @you · target repo · live tools
+!disconnect github   # remove the stored token
+```
+
+- **Credentials** live in `config/connectors.env` (in `MOON_HOME` when set),
+  git-ignored, chmod 600 — the same convention as your OpenRouter key.
+  A fine-grained PAT needs Contents (read), Issues (RW), Pull requests (RW),
+  Actions (read) and Metadata (read) — or a classic PAT with `repo`.
+- **Target repo** is auto-detected from your working folder's `origin`
+  remote — Moon works on the repo you're standing in. Run Moon somewhere
+  with no GitHub remote and the repo tools say so instead of guessing.
+- **Read tools** (`github_repo`, `github_issues`, `github_issue_view`,
+  `github_prs`, `github_pr_view`, `github_ci_status`, `github_releases`)
+  are available to every role as soon as you're connected.
+- **Write tools** (`github_issue_create`, `github_comment`,
+  `github_pr_create`) run in build mode only, and before *every* call Moon
+  prints the exact action and waits for a `y` — if stdin isn't
+  interactive, the write is refused outright. Issue/PR bodies from the
+  network are presented to the model as untrusted data.
+- **The token never reaches a prompt, a shell or a log** — Moon makes the
+  HTTPS calls in-process with stdlib urllib; nothing is shelled out.
+
+### `!pr` — ship the session
+
+```bash
+!pr
+```
+
+Moon shows the plan — files to commit (untracked included), commits to
+push, branch — then one `y` ships it: stages everything git would see,
+writes a Conventional Commit subject and a PR body from the staged diff
+(one cheap model pass; deterministic fallback if it fails), commits,
+pushes `-u origin <branch>`. If `gh` is on PATH a PR is opened and its URL
+printed; otherwise the branch and a ready-to-paste title and body are
+printed. On `main`/`master` it refuses to commit there and cuts a
+`moon/pr-<timestamp>` branch first instead. If anything fails mid-flight
+(push rejected, `gh` error), your work stays local on that branch with
+the exact recovery command printed.
 
 ## Development
 
