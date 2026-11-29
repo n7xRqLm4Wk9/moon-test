@@ -80,8 +80,9 @@ class ConnectorEnvTests(unittest.TestCase):
                 self.assertFalse(conn.github_connected())
                 conn.save_github_token("ghp_secret123")
                 self.assertEqual(conn.github_token(), "ghp_secret123")
-                mode = os.stat(conn.connectors_path()).st_mode & 0o777
-                self.assertEqual(mode, 0o600)
+                if os.name == "posix":  # chmod semantics don't exist on Windows
+                    mode = os.stat(conn.connectors_path()).st_mode & 0o777
+                    self.assertEqual(mode, 0o600)
                 self.assertTrue(conn.remove_github_token())
                 self.assertFalse(conn.github_connected())
                 self.assertFalse(conn.remove_github_token())
