@@ -4,6 +4,20 @@ A terminal AI coding assistant for Android (Termux) and Linux. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
+**v2.5.0** — OpenCode: Go or Console, side by side with OpenRouter.
+`!opencode` connects your OpenCode Go ($10/mo) or Console pay-as-you-go
+key — hidden key entry, verified before it is saved, stored in
+`config/opencode.env` (chmod 600, git-ignored, never echoed or logged).
+`!opencode list` discovers the live catalog and registers selectable
+models as `!model o1…oN`; `!opencode use go|console` switches plan and
+refreshes those keys automatically. OpenCode calls carry a
+`mooncode/<version>` User-Agent and a stable per-conversation
+`x-opencode-session` header, as OpenCode requires; `max_tokens` is
+clamped to the catalog output limit. `moon setup` and `moon doctor` now
+work OpenCode-only installs — no OpenRouter key required — and
+`api_key.env` is written atomically. Free-tier OpenCode models stay
+OpenCode-client-only (HTTP 403) — Moon shows them for awareness but
+never selects them.
 **v2.4.1** — Connectors: Moon's first native integration. `!connect
 github` gives the model typed, in-process access to the repo you're
 standing in (auto-detected from `origin`) — read issues, PRs, CI runs and
@@ -57,10 +71,10 @@ are automatically re-asked, saved files verified on disk, `run_cmd` executes
 inside the active working folder.
 
 ```
-  ┌──────────────────────────┐
-  │ Moon  ·  AI Terminal IDE │
-  │ powered by OpenRouter    │
-  └──────────────────────────┘
+  ┌──────────────────────────────────┐
+  │ Moon  ·  AI Terminal IDE         │
+  │ OpenRouter · OpenCode Go/Console │
+  └──────────────────────────────────┘
 ```
 
 ## Features
@@ -114,7 +128,7 @@ mooncode
 
 ```bash
 mkdir -p ~/moon && cd ~/moon
-curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.4.1/launch.py
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.5.0/launch.py
 echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
 source ~/.bashrc
 moon                    # fetches the latest release itself, then starts
@@ -125,7 +139,7 @@ moon                    # fetches the latest release itself, then starts
 (2 newest releases kept, verified on every fetch). Already have a classic
 install? `export MOON_HOME=$HOME/moon` reuses your saved key, sessions and
 logs — nothing migrates. `MOON_NO_UPDATE_CHECK=1` runs cache-only;
-`MOON_TAG=v2.4.1` pins a release; offline starts fall back to the newest
+`MOON_TAG=v2.5.0` pins a release; offline starts fall back to the newest
 cached release.
 
 ### Option B — classic install

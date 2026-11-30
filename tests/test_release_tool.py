@@ -13,7 +13,7 @@ spec = importlib.util.spec_from_file_location("release", ROOT / "tools" / "relea
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
-OLD, NEW = "2.4.1", "9.9.9"
+OLD, NEW = "2.5.0", "9.9.9"
 
 
 class BumpContentTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class BumpContentTests(unittest.TestCase):
 
     def test_readme_bumps_headline_and_not_changelog_entries(self):
         out, n = self._bump("README.md")
-        self.assertEqual(n, 1, "only the **v2.4.0** headline may move")
+        self.assertEqual(n, 1, "only the **vX.Y.Z** headline may move")
         self.assertIn(f"**v{NEW}**", out)
         self.assertIn("**v2.3.0**", out)   # history untouched
         self.assertIn("**v2.2.3**", out)

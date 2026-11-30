@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Moon — Versions &amp; Downloads</title>
-  <meta name="description" content="Every Moon release in one place: v2.4.1 (latest), v2.4.0, v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
+  <meta name="description" content="Every Moon release in one place: v2.5.0 (latest), v2.4.1, v2.4.0, v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0 (GitHub launcher), v2.1.0 and v2.0.0. Source ZIPs, git clone commands and release notes.">
   <meta name="theme-color" content="#060607">
   <meta property="og:title" content="Moon — Versions &amp; Downloads">
-  <meta property="og:description" content="Download Moon v2.4.1, v2.4.0, v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
+  <meta property="og:description" content="Download Moon v2.5.0, v2.4.1, v2.4.0, v2.3.0, v2.2.3, v2.2.2, v2.2.1, v2.2.0, v2.1.0 or v2.0.0 — source ZIPs, git clone commands, release notes.">
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://n7xRqLm4Wk9.github.io/moon-test/versions.html">
   <meta property="og:image" content="https://n7xRqLm4Wk9.github.io/moon-test/og.jpg">
@@ -36,7 +36,7 @@
       <nav class="nav" id="nav" aria-label="Primary">
         <a href="index.html">Home</a>
         <a href="docs.html">Docs</a>
-        <a href="#v241">v2.4.1</a>
+        <a href="#v250">v2.5.0</a>
         <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
       <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Toggle menu">
@@ -54,14 +54,63 @@
 
     <div class="container version-list">
 
-      <article class="version-card version-latest reveal" id="v241">
+      <article class="version-card version-latest reveal" id="v250">
         <div class="version-head">
           <div>
-            <p class="version-number">v2.4.1</p>
+            <p class="version-number">v2.5.0</p>
             <p class="version-date">Latest release · this is what ships on this site</p>
           </div>
           <span class="pill pill-ok">LATEST</span>
         </div>
+        <h2 class="version-title">OpenCode — Go or Console, side by side with OpenRouter</h2>
+        <ul class="version-notes">
+          <li><strong>OpenCode Go &amp; Console.</strong> <code>!opencode</code> connects an OpenCode Go ($10/mo subscription) or Console pay-as-you-go key — hidden entry, verified against the API before it is saved, one key per plan, both can coexist. Keys live in <code>config/opencode.env</code> (MOON_HOME-aware, git-ignored, chmod 600) and never reach a prompt, a shell or a log.</li>
+          <li><strong>Live catalog, not a hardcoded list.</strong> <code>!opencode list</code> fetches <code>/inference(/go)/v1/models</code>, registers selectable chat models as <code>!model o1…oN</code> (volatile keys, never persisted as your default), and clamps <code>max_tokens</code> to each model&apos;s catalog output limit. <code>!opencode use go|console</code> switches plan and refreshes the o-keys automatically.</li>
+          <li><strong>Works like a real coding agent.</strong> Moon sends <code>mooncode/&lt;version&gt;</code> as its User-Agent and a stable, per-conversation <code>x-opencode-session</code> header — what OpenCode requires of agent clients. Decision/embedding calls don&apos;t need it; Moon keeps one session id per conversation.</li>
+          <li><strong>Free-tier honesty.</strong> OpenCode&apos;s free-tier chat models are reserved for the OpenCode client — other clients, including Moon, get HTTP 403. Moon lists them for awareness but never assigns selection keys; zero-price unknown models are treated as awareness-only too.</li>
+          <li><strong>OpenCode-only installs work.</strong> <code>moon setup</code> no longer demands an OpenRouter key — type <code>opencode</code> at the key prompt, or keep an existing OpenCode connection; <code>moon doctor</code> reports provider status for either backend and its file inventory is generated from the tree. <code>api_key.env</code> is now written atomically with 0600 from the start.</li>
+          <li><strong>Hardening.</strong> Remote catalog strings (model ids, names, error bodies) are sanitized before display or logging; non-OpenRouter models never silently fall back to OpenRouter free models; connector/opencode credentials preserved across <code>!sync</code>/update.</li>
+        </ul>
+        <div class="download-actions">
+          <a class="btn btn-primary" href="https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.5.0.zip">Download moon-v2.5.0.zip <span aria-hidden="true">↓</span></a>
+          <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/tag/v2.5.0" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <code class="clone-line">git clone --branch v2.5.0 --depth 1 https://github.com/n7xRqLm4Wk9/moon-test.git</code>
+        <details class="version-details">
+          <summary class="version-toggle">What changed in v2.5.0 <span class="chev" aria-hidden="true">⌄</span></summary>
+          <div class="version-changes">
+            <div>
+              <h3>Added since v2.4.1</h3>
+              <ul>
+                <li><code>!opencode</code> / <code>/opencode</code> — guided connect for Go or Console, <code>!opencode list</code>, <code>!opencode use go|console</code>, <code>!opencode disconnect [go|console|all]</code>, <code>!opencode status</code></li>
+                <li>Live model discovery + volatile <code>o1…oN</code> selection keys (≤30 selectable chat models); <code>!model oN</code> picks them; keys refresh on plan switch</li>
+                <li>Per-conversation <code>x-opencode-session</code> (ContextVar) + <code>mooncode/&lt;version&gt;</code> User-Agent; <code>max_tokens</code> clamped to catalog <code>limit.output</code></li>
+                <li>Cost tracking: Go as $0 marginal (subscription), Console blended estimates from the live catalog; zero-price unknown models never auto-selectable</li>
+                <li><code>moon setup</code> OpenCode path; <code>moon doctor</code> provider checks; tree-generated core-file inventory; atomic chmod-600 <code>api_key.env</code></li>
+              </ul>
+            </div>
+            <div>
+              <h3>Hardened since v2.4.1</h3>
+              <ul>
+                <li>Remote catalog sanitization — model ids validated, names and HTTP error bodies stripped of control/format characters; no raw echo of unknown command arguments</li>
+                <li>Atomic credential writes (mkstemp + fchmod 600 + fsync + <code>os.replace</code>) for both credential stores; temp files git-ignored and excluded from sync/update</li>
+                <li>OpenCode keys normalized on paste (quotes/Bearer/whitespace) and verified before saving; never logged</li>
+                <li>665 tests green — 25 OpenCode unit tests (mocked network) + setup/doctor regressions</li>
+              </ul>
+            </div>
+          </div>
+        </details>
+      </article>
+
+      <details class="version-card version-collapse reveal" id="v241">
+        <summary class="version-summary">
+          <span class="version-number">v2.4.1</span>
+          <span class="pill pill-warn">PREVIOUS</span>
+          <span class="version-summary-title">Connectors</span>
+          <span class="version-chevron" aria-hidden="true">+</span>
+        </summary>
+        <div class="version-body">
+        <p class="version-date">November 2026 · the connectors release</p>
         <h2 class="version-title">Connectors — GitHub joins Moon, plus <code>!pr</code></h2>
         <ul class="version-notes">
           <li><strong>GitHub connector.</strong> <code>!connect github</code> — typed, in-process access to the repo you&apos;re standing in (auto-detected from <code>origin</code>): read issues, PRs, CI runs and releases from any role; create issues and comments and open PRs from build mode.</li>
@@ -100,7 +149,8 @@
             </div>
           </div>
         </details>
-      </article>
+        </div>
+      </details>
 
       <details class="version-card version-collapse reveal" id="v240">
         <summary class="version-summary">
