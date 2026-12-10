@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Moon — Documentation</title>
+  <meta name="description" content="Moon documentation: what's new, per-platform install (Termux, Linux, macOS, Windows Terminal, A-Shell), security modes, commands, change log and ZIP download.">
+  <meta name="theme-color" content="#060607">
+  <meta property="og:title" content="Moon — Documentation">
+  <meta property="og:description" content="Everything about Moon: one-command launcher install (Termux &amp; Linux), security modes, commands, change log; downloads.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://n7xRqLm4Wk9.github.io/moon-test/docs.html">
+  <meta property="og:image" content="https://n7xRqLm4Wk9.github.io/moon-test/og.jpg">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060607'/%3E%3Cg transform='scale(2)'%3E%3Cpath d='M22.6 3.2A15 15 0 1 0 29 24.4 12.6 12.6 0 0 1 22.6 3.2Z' fill='%23f5f5f5'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="script.js" defer></script>
+</head>
+<body class="docs-page">
+  <div class="ambient" aria-hidden="true">
+    <div class="ambient-grid"></div>
+    <div class="ambient-glow"></div>
+  </div>
+
+  <header class="site-header scrolled" id="header">
+    <div class="header-inner">
+      <a class="brand" href="index.html" aria-label="Moon home">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+          <path d="M22.6 3.2A15 15 0 1 0 29 24.4 12.6 12.6 0 0 1 22.6 3.2Z" fill="#f5f5f5"/>
+        </svg>
+        <span class="brand-name">MOON</span>
+        <span class="brand-tag">AI TERMINAL IDE</span>
+      </a>
+      <nav class="nav" id="nav" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="index.html#demo">Demo</a>
+        <a href="versions.html">Versions</a>
+        <a class="nav-cta" href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Toggle menu">
+        <span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="docs-main">
+    <div class="container docs-hero">
+      <p class="kicker reveal"><span class="kicker-num">DOCS</span>DOCUMENTATION</p>
+      <h1 class="docs-title">Moon <span class="grad">docs</span></h1>
+      <p class="lede">An open-source AI terminal IDE. Plain English in — verified files out, with a receipt for everything. This page documents the current release. Looking for a specific version? <a href="versions.html" class="inline-link">Versions &amp; downloads →</a></p>
+      <div class="docs-quick" aria-label="Jump to a section">
+        <a class="docs-chip" href="#whats-new">What’s new</a>
+        <a class="docs-chip" href="#security">Security modes</a>
+        <a class="docs-chip" href="#commands">Command reference</a>
+        <a class="docs-chip" href="#connectors">Connectors</a>
+        <a class="docs-chip" href="#changelog">Change log &amp; undo</a>
+        <a class="docs-chip" href="#install">Install</a>
+      </div>
+    </div>
+
+    <div class="container docs-layout">
+      <aside class="docs-toc" aria-label="On this page">
+        <p class="docs-toc-title">ON THIS PAGE</p>
+        <a href="#whats-new">What’s new</a>
+        <a href="#modes">Agent modes (!mode)</a>
+        <a href="#attachments">Attachments (@)</a>
+        <a href="#install">Install &amp; platforms</a>
+        <a href="#security">Security modes</a>
+        <a href="#local-models">Local models (Ollama)</a>
+        <a href="#opencode">OpenCode (Go / Console)</a>
+        <a href="#plugins">Plugins</a>
+        <a href="#connectors">Connectors (GitHub)</a>
+        <a href="#custom-commands">Custom commands</a>
+        <a href="#commands">Command reference</a>
+        <a href="#changelog">Change log &amp; undo</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+        <a href="#download">Download</a>
+        <a href="versions.html">All versions →</a>
+      </aside>
+
+      <article class="docs-article">
+
+        <section id="whats-new" class="docs-section reveal">
+          <h2>What’s new in 2.5.0</h2>
+          <ul>
+            <li><strong>OpenCode (Go / Console).</strong> <code>!opencode</code> connects an OpenCode Go ($10/mo) or Console pay-as-you-go key — hidden entry, verified before it is saved, stored in <code>config/opencode.env</code> (chmod 600, git-ignored, never echoed). <code>!opencode list</code> discovers the live catalog and registers selectable chat models as <code>o1…oN</code> for <code>!model</code>; <code>!opencode use go|console</code> switches plan and refreshes those keys. Moon sends <code>mooncode/&lt;version&gt;</code> and a stable per-conversation <code>x-opencode-session</code> header. See <a href="#opencode">OpenCode</a>.</li>
+            <li><strong>OpenCode-only installs work.</strong> <code>moon setup</code> no longer requires an OpenRouter key: pick the OpenCode path (type <code>opencode</code> at the key prompt) or keep an existing OpenCode connection; <code>moon doctor</code> reports provider status for either backend. <code>api_key.env</code> is now written atomically with 0600 from the start.</li>
+            <li><strong>Hardening.</strong> Remote catalog strings (model ids, names, error bodies) are sanitized before display; unknown zero-price models are never auto-selectable; atomic, chmod-600 credential writes for both credentials stores.</li>
+          </ul>
+          <p class="docs-note">Full release history — 2.4.1, 2.4.0, 2.3.0, 2.2.x, 2.1.0, 2.0.0 — with per-release notes and downloads lives on the <a href="versions.html">versions page</a>.</p>
+        </section>
+
+        <section id="modes" class="docs-section reveal">
+          <h2>Agent modes (roles)</h2>
+          <p>Moon can work as four specialized agents, layered on the existing Fusion orchestrator — roles are not a competing system; they specialize the agents Fusion already coordinates. Pick one and it persists until you change it.</p>
+          <div class="command-grid">
+            <div class="command-line"><span class="cmd">!mode chat</span><span>natural conversation — Q&amp;A, explanations, brainstorming; no files, no commands, no plans</span></div>
+            <div class="command-line"><span class="cmd">!mode plan</span><span>research and structured implementation plans (objective → steps → dependencies → risks → verification); never silently implements</span></div>
+            <div class="command-line"><span class="cmd">!mode build</span><span>writes code, runs commands, installs deps, tests and verifies before reporting done</span></div>
+            <div class="command-line"><span class="cmd">!mode review</span><span>independent read-only QA — bugs, regressions, security, maintainability, match-to-request; ranked findings with fixes; never modifies files on its own</span></div>
+            <div class="command-line"><span class="cmd">!mode auto</span><span>default — Moon routes: casual messages to CHAT, implementation work to BUILD (with fusion when <code>!fusion on</code>)</span></div>
+          </div>
+          <ul>
+            <li><code>!mode</code> (or <code>/mode</code>) shows the role card, active role, and per-role model/temperature/reasoning. Switching is instant and history is kept — follow-ups stay in context.</li>
+            <li>Simple conversations never trigger the multi-agent workflow: CHAT/PLAN/REVIEW turns are single-model, emit no action tags (the tag gate is enforced in code, not just asked for in the prompt), and get no writing tools.</li>
+            <li>Fusion runs only for BUILD turns. PLAN backs the planner, BUILD the executor, and after a fusion run an independent REVIEW verdict gates the result — on FAIL, Moon falls back to the single model instead of reporting unverified success.</li>
+            <li>Per role, pin a model (<code>!mode model plan &lt;key|full-id&gt;</code>), a temperature (<code>!mode temperature review 0.1</code>), and a reasoning effort (<code>!mode reasoning build medium</code> — OpenRouter only, where supported). Each takes <code>off</code> to clear. Explicit pins are honored everywhere, including inside fusion; auto-picked fusion models stay free.</li>
+          </ul>
+        </section>
+
+        <section id="attachments" class="docs-section reveal">
+          <h2>Attachments (@-mentions)</h2>
+          <p>Prefix any project path with <code>@</code> and Moon reads it as part of the turn — no chat about “the file you mean is probably…”. A token that matches nothing real stays plain text; one that escapes the working folder is refused with a note.</p>
+          <pre class="docs-pre"><code>&gt; Check @index.html for bugs
+&gt; @AGENT.MD create a tictactoe game
+&gt; Explain @core/ and @README.md</code></pre>
+          <ul>
+            <li><code>@file</code> attaches the file’s contents — sanitized, ~8,000 chars (larger files are capped with an omission marker), always within the working folder.</li>
+            <li><code>@folder</code> attaches a dirs-first tree listing (capped ~200 entries) plus the small text files inside, inlined — max 8 files / 16,000 chars per folder, ~24,000 chars per turn overall. Binary and oversized files are listed, never inlined.</li>
+            <li>Multiple @-tokens combine; duplicates collapse; email addresses don’t attach.</li>
+          </ul>
+          <h3>Project instructions and trust</h3>
+          <p>Ordinary attachments are reference data for one turn, not instructions. To select project conventions, mention <code>@AGENT.md</code> or <code>@MOON.md</code>. Moon re-reads selected files on later turns in this conversation; <code>!clear</code> forgets them. Files must be inside the workspace.</p>
+          <p>Selected files are lower priority than Moon's fixed policy and your direct requests. They cannot change the system prompt, grant permissions, approve commands or bypass security guards. <code>!instructions edit</code> edits MOON.md, but select it with <code>@MOON.md</code> to use it. Project memory is reference data, not an authority.</p>
+          <p>These are defense-in-depth measures, not a guarantee against prompt injection. Review actions and use the security modes. Moon is open source, its prompts cannot be kept secret from the user or model provider, and local installs can be modified.</p>
+        </section>
+
+        <section id="install" class="docs-section reveal">
+          <h2>Install &amp; platforms</h2>
+          <p>Moon is Python stdlib only — nothing to compile, no pip packages. Two install paths: the <strong>launcher</strong> (recommended — runs Moon straight from GitHub releases) or a <strong>classic source checkout</strong> with <code>./install.sh</code>.</p>
+
+          <div class="platform-table" role="table" aria-label="Platform support and install notes">
+            <div class="platform-row platform-head" role="row"><span role="columnheader">Platform</span><span role="columnheader">Status</span><span role="columnheader">Notes</span></div>
+            <div class="platform-row" role="row"><span><strong>Android · Termux</strong></span><span><span class="pill pill-ok">Supported</span></span><span>The native target. Installer offers <code>termux-setup-storage</code> so projects land in shared storage (<code>/sdcard/moon-prj</code>), not Termux’s private folder.</span></div>
+            <div class="platform-row" role="row"><span><strong>Linux</strong></span><span><span class="pill pill-ok">Supported</span></span><span>Any bash with a <code>python3</code> on PATH. The installer detects Linux and skips the Termux-only steps.</span></div>
+            <div class="platform-row" role="row"><span><strong>macOS</strong></span><span><span class="pill pill-warn">Untested</span></span><span>Expected to work with the same bash installer. Requires <code>python3</code> (Xcode Command Line Tools or <code>brew install python</code>). Please report issues.</span></div>
+            <div class="platform-row" role="row"><span><strong>Windows · Windows Terminal</strong></span><span><span class="pill pill-warn">Via WSL / Git Bash</span></span><span>No native Windows binary and no <code>.bat</code>/PowerShell installer. Recommended: <strong>WSL</strong> (e.g. Ubuntu) as the Windows Terminal profile, then the normal Linux steps. Git Bash also works for basic use.</span></div>
+            <div class="platform-row" role="row"><span><strong>Apple A-Shell · iOS</strong></span><span><span class="pill pill-exp">Experimental</span></span><span>Not officially supported yet. Needs a CPython 3.8+ runtime available inside A-Shell, and the <code>termux-setup-storage</code> step does not exist there — storage permissions differ per app. Expect rough edges.</span></div>
+          </div>
+
+          <h3>Launcher install (recommended, Termux &amp; Linux)</h3>
+          <p>With node+npm on the device, the launcher <code>mooncode</code> is one command — needs Python 3.8+ underneath (Moon itself is pure Python stdlib):</p>
+          <pre class="docs-pre"><code>pkg install -y python nodejs   # Termux; skip what you already have
+npm install -g mooncode
+mooncode                       # fetches the latest release itself, then starts</code></pre>
+          <p>Without npm, grab the same launcher manually — one permanent folder for your stuff (key, sessions, logs), the app fetched from GitHub on every release:</p>
+          <pre class="docs-pre"><code># 1. one permanent folder — this is YOURS (key, sessions, logs)
+mkdir -p ~/moon && cd ~/moon
+# 2. grab the ~9 KB launcher (once)
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.5.0/launch.py
+# 3. point the alias at it
+echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
+source ~/.bashrc
+# 4. go — it fetches the latest release itself
+moon</code></pre>
+          <p class="docs-note">Already have a classic install? Point <code>MOON_HOME</code> at it (<code>export MOON_HOME=$HOME/moon</code> in your shell config before the alias) and your saved key, sessions and logs are reused untouched — the source just stops mattering. Want the app gone from that folder entirely? After one successful launch from the new setup, delete the old source; the runtime cache is self-managed (2 newest releases kept).</p>
+
+          <h3>Classic install (Termux &amp; Linux)</h3>
+          <pre class="docs-pre"><code># 1. get the source (see versions.html for every release)
+curl -LO https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.5.0.zip
+unzip v2.5.0.zip && cd moon-test-2.5.0
+# 2. install
+./install.sh</code></pre>
+          <p>The installer will: install Python if missing → on Termux, offer shared-storage access → ask for your OpenRouter API key — type <code>opencode</code> instead to launch now and connect Go or Console later (free OpenRouter models work without payment — get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>) → add <code>moon</code> and <code>runm</code> aliases to your shell config.</p>
+          <pre class="docs-pre"><code># 3. restart your shell (or: source ~/.bashrc), then
+moon
+# anything off?
+moon doctor</code></pre>
+          <p class="docs-note">Moved the folder or re-installing? Just re-run <code>./install.sh</code> from the new location — it re-points the aliases.</p>
+        </section>
+
+        <section id="security" class="docs-section reveal">
+          <h2>Security modes</h2>
+          <p>Moon never does more than your mode allows. Switch with <code>!security &lt;mode&gt;</code> and <strong>restart Moon</strong> to apply. The default is <code>medium</code>.</p>
+          <div class="sec-grid sec-grid-docs">
+            <article class="sec-card">
+              <p class="sec-level">LOW</p>
+              <h3>Broad access</h3>
+              <p>Workspace, home directory, /sdcard and /storage. Commands run as you with no per-step gate. For trusted repos only.</p>
+            </article>
+            <article class="sec-card sec-card-feature">
+              <p class="sec-level sec-level-feature">MEDIUM · DEFAULT</p>
+              <h3>Sandboxed</h3>
+              <p>Reads and writes confined to your project folder — <code>/sdcard/moon-prj</code> on Android (or Moon’s own folder as a fallback elsewhere). No outside paths.</p>
+            </article>
+            <article class="sec-card">
+              <p class="sec-level">HIGH</p>
+              <h3>Sandboxed + approval</h3>
+              <p>Same sandbox as medium, and <strong>every shell command</strong> requires your explicit yes before it runs.</p>
+            </article>
+          </div>
+        </section>
+
+        <section id="local-models" class="docs-section reveal">
+          <h2>Local models (Ollama)</h2>
+          <p>Moon runs models served on your own machine — no OpenRouter key needed for them, and <code>$0.00</code> in <code>!cost</code>. Everything else is identical to a cloud model: same REPL, same protocols, same fixed-verification gates.</p>
+          <pre class="docs-pre"><code>ollama serve          # if it isn't already running
+ollama pull qwen2.5-coder:7b
+moon
+!model local          # discovers installed models, registers l1…lN
+!model l2             # select one, exactly like any other model</code></pre>
+          <p>Set <code>MOON_OLLAMA_URL</code> to point at another host (default <code>http://localhost:11434</code>); a bare host or an <code>/v1</code>-suffixed base both work — e.g. a laptop on your Wi-Fi. Local models are never offered native tool calling, and the <code>l*</code> keys are volatile: they never become your saved default. If nothing is listening, <code>!model local</code> tells you what to start instead of hanging.</p>
+        </section>
+
+        <section id="opencode" class="docs-section reveal">
+          <h2>OpenCode (Go / Console)</h2>
+          <p>Moon can call OpenCode's models through the Console APIs. One Go key and one Console pay-as-you-go key can be stored side by side; <code>!opencode use go|console</code> picks which one Moon calls and refreshes the o1… catalog.</p>
+          <pre class="docs-pre"><code>!opencode             # connect (asks Go or Console when no key is stored)
+!opencode go         # connect a Go subscription key
+!opencode console    # connect a Console pay-as-you-go key
+!opencode list       # fetch the live catalog and register selectable models as o1…
+!opencode usage      # Go plan-wide usage and reset times
+!model o1            # select a model, exactly like any other model
+!opencode use go     # switch plan and refresh o-keys</code></pre>
+          <ul>
+            <li><strong>Two plans, one command.</strong> Go is the $10/mo subscription OpenCode offers coding agents; Console is pay-as-you-go credits billed per token. Moon sends <code>mooncode/&lt;version&gt;</code> and a stable <code>x-opencode-session</code> header, as Go requires. Moon keeps a separate session header per conversation.</li>
+            <li><strong>Credentials stay in Moon.</strong> <code>config/opencode.env</code> in <code>MOON_HOME</code> — git-ignored, chmod 600, written atomically, separate from <code>api_key.env</code>. Service-account Console keys need Models › Read for the live list.</li>
+            <li><strong>Costs are honest.</strong> <code>!cost</code> treats Go as $0 marginal token spend (the subscription itself is not itemized) and estimates Console from catalog prices Moon last saw, with unavailable pricing excluded and flagged. Go may incur paid fallback charges; check OpenCode billing. <code>!opencode usage</code> fetches Go's plan-wide 5-hour, weekly and monthly meters and reset times; unavailable meters are marked as such.</li>
+            <li><strong>Selection is normal.</strong> <code>!opencode list</code> registers up to 30 chat models Moon can call as <code>o1…oN</code>; <code>!model oN</code> selects them. The keys are volatile and never persisted as your default model; <code>!opencode use</code> refreshes them for the newly active plan.</li>
+            <li><strong>Free models are not unlocked by a key.</strong> OpenCode's free-tier chat models (Big Pickle, DeepSeek V4.1 Flash Free, etc.) are reserved for the OpenCode client; other clients — including Moon — get HTTP 403. Moon shows them for awareness but never assigns them selection keys. Go / Console paid models work under your plan's entitlement and privacy settings.</li>
+          </ul>
+        </section>
+
+        <section id="plugins" class="docs-section reveal">
+          <h2>Plugins (MCP-ish)</h2>
+          <p>Moon can load extra <em>tools</em> from third-party plugins — repositories on GitHub that ship a <code>moon-plugin.json</code> at the root describing each tool (name, description, JSON-Schema parameters, the argv to run, a timeout).</p>
+          <pre class="docs-pre"><code>!plugin list                          # what's installed
+!plugin install octocat/moon-hello    # GitHub only; always installed disabled
+!plugin info moon-hello
+!plugin enable moon-hello             # explicit opt-in — tools only now
+!plugin disable moon-hello
+!plugin remove moon-hello</code></pre>
+          <p>Fail-closed by design:</p>
+          <ul>
+            <li><strong>GitHub hosts only.</strong> Install fetches a ZIP with a 5 MB / 300-member / 1 MB-per-file cap and safe-extracts it. Traversal, symlinks and absolute paths are refused before a single byte is written.</li>
+            <li><strong>Tools only</strong> — a plugin can never add commands, hooks or modes.</li>
+            <li><strong>Install is always disabled</strong>; <code>!plugin enable</code> is the only way a plugin gets to run. State lives in <code>config/plugins.json</code>, plugins under <code>plugins/</code> — both git-ignored.</li>
+            <li><strong>Tools appear in the native specs (OpenAI/Anthropic) and the JSON protocol only after enabling.</strong> Core tools always win name collisions; an earlier-installed plugin wins over a later one.</li>
+            <li><strong>Execution is argv (no shell)</strong> with a scrubbed environment (<code>PATH</code>, <code>HOME</code>, <code>MOON_HOME</code>, <code>MOON_PLUGIN_DIR</code>, locale) — no API keys — plus a per-tool timeout (1–60 s) and an 8 KB output cap.</li>
+            <li><strong>Read-only roles can't run plugin tools either</strong> — CHAT/PLAN/REVIEW see them blocked, same as core writing tools.</li>
+          </ul>
+        </section>
+
+        <section id="connectors" class="docs-section reveal">
+          <h2>Connectors (GitHub)</h2>
+          <p>First-class integrations, native to Moon and called in-process — no plugins, no subprocess, no token in a prompt. One command to connect, and Moon works on the GitHub repo your working folder points at:</p>
+          <pre class="docs-pre"><code>!connect github      # paste a token; it verifies against the API before saving
+!connectors          # status — connected as @you · target repo · live tools
+!disconnect github   # remove the stored token</code></pre>
+          <h3>Credentials</h3>
+          <ul>
+            <li>Stored in <code>config/connectors.env</code> (inside <code>MOON_HOME</code> when set) — git-ignored, chmod 600, same convention as <code>api_key.env</code>.</li>
+            <li>Fine-grained PAT: Contents (read) · Issues (read+write) · Pull requests (read+write) · Actions (read) · Metadata (read) — or a classic PAT with <code>repo</code>.</li>
+            <li>The token never reaches a prompt, a tool output, a shell or a log. Moon makes the HTTPS calls itself (stdlib urllib).</li>
+            <li><code>config/connectors.env.example</code> shows the format; <code>.gitignore</code> already covers the live file.</li>
+          </ul>
+          <h3>Tools the model gains</h3>
+          <ul>
+            <li><strong>Read (any role):</strong> <code>github_repo</code> (description, default branch, stars, open-issue count), <code>github_issues</code> (PRs excluded), <code>github_issue_view</code> (issue + 5 newest comments), <code>github_prs</code>, <code>github_pr_view</code> (mergeable state, diff stats, changed files), <code>github_ci_status</code> (latest Actions runs, optional branch), <code>github_releases</code>.</li>
+            <li><strong>Write (build mode only):</strong> <code>github_issue_create</code>, <code>github_comment</code> (issues and PRs), <code>github_pr_create</code> (head defaults to your current branch, base to the repo default).</li>
+            <li><strong>Every write asks <code>y/N</code> on your terminal</strong> before any network call — when stdin isn’t interactive the write is refused, in any role, always. There is no “assume yes” flag.</li>
+            <li>Issue and comment bodies from the network enter the prompt as <strong>untrusted data</strong> (<code>&lt;&lt;&lt;BEGIN GITHUB CONTENT&gt;&gt;&gt;</code>-wrapped), same posture as @-attachments.</li>
+            <li>No GitHub remote in the folder → repo tools report that instead of guessing. Tools are invisible to the model until you’re connected.</li>
+            <li>Connector writes are logged to the change log (<code>!changes</code>) like any other Moon action.</li>
+          </ul>
+          <h3><code>!pr</code> — ship the session</h3>
+          <p>One command from “done coding” to an open PR:</p>
+          <pre class="docs-pre"><code>!pr</code></pre>
+          <ul>
+            <li>Shows the plan first: branch, files to be committed, how many unpushed commits go out, whether <code>gh</code> is on PATH. One <code>y</code> ships; <code>n</code> or no TTY → nothing happens.</li>
+            <li>Stages the tree, writes a Conventional Commit subject and PR body from the staged diff (one cheap model pass; deterministic fallback), commits, pushes with upstream tracking.</li>
+            <li>With <code>gh</code> on PATH: opens the PR and prints its URL. Without it: prints a paste-ready title and body for github.com/new/pull.</li>
+            <li>On <code>main</code>/<code>master</code> it creates <code>moon/pr-&lt;timestamp&gt;</code> first — it will not commit on the default branch.</li>
+            <li>On failure mid-flight (push rejected, <code>gh</code> error) your commits stay local with the exact recovery command printed.</li>
+          </ul>
+        </section>
+
+        <section id="custom-commands" class="docs-section reveal">
+          <h2>Custom slash commands</h2>
+          <p>Your own <code>!&lt;name&gt;</code> commands — markdown prompt templates, in the spirit of Claude Code's custom commands. Put them in <code>.moon/commands/&lt;name&gt;.md</code> (project) or <code>&lt;MOON_HOME&gt;/commands/&lt;name&gt;.md</code> (user-global):</p>
+          <pre class="docs-pre"><code>&lt;!-- .moon/commands/review-pr.md --&gt;
+Review the current diff for $ARGUMENTS.
+Focus on correctness and secrets.</code></pre>
+          <pre class="docs-pre"><code>!review-pr the auth module</code></pre>
+          <p><code>$ARGUMENTS</code> expands to whatever follows the command; with no placeholder, the arguments are appended. Fail-closed by design:</p>
+          <ul>
+            <li>A command is a <strong>prompt, never shell</strong> — it cannot run commands or read files by itself, and the turn it produces goes through every ordinary gate (roles, guards, autorun, working folder).</li>
+            <li><strong>Built-ins always win</strong> a name collision; project beats user-global.</li>
+            <li>Names must match <code>[a-z][a-z0-9_-]{0,39}</code>; files capped at 8 KB; symlinks escaping the commands directory are ignored.</li>
+            <li>Listed under CUSTOM COMMANDS in <code>!help all</code>.</li>
+            <li>@-mentions inside the <code>.md</code> body are literal; @-mentions in the arguments attach normally.</li>
+          </ul>
+          <p>Two new session commands join them: <code>!compact [focus]</code> folds the whole conversation into the digest right now (with an optional keep-hint), and <code>!retry [model]</code> re-runs the last turn — a model key pins that re-run to the turn only, then your previous selection is restored.</p>
+        </section>
+
+        <section id="commands" class="docs-section reveal">
+          <h2>Command reference</h2>
+          <p>Plain English first — commands are optional power-ups, each one <code>!</code> away:</p>
+          <div class="command-grid">
+            <div class="command-line"><span class="cmd">!status</span><span>model · security mode · folder · token spend</span></div>
+            <div class="command-line"><span class="cmd">!folder &lt;dir&gt;</span><span>focus Moon on one folder</span></div>
+            <div class="command-line"><span class="cmd">!test</span><span>run the project’s tests</span></div>
+            <div class="command-line"><span class="cmd">!changes [n]</span><span>review the last n logged actions</span></div>
+            <div class="command-line"><span class="cmd">!undo</span><span>revert the last AI changes</span></div>
+            <div class="command-line"><span class="cmd">!model</span><span>switch model mid-session</span></div>
+            <div class="command-line"><span class="cmd">!model local</span><span>discover Ollama models, register l1…lN — no key, $0</span></div>
+            <div class="command-line"><span class="cmd">!opencode</span><span>connect OpenCode Go or Console — then !opencode list → !model oN</span></div>
+            <div class="command-line"><span class="cmd">!plugin &lt;list|install|enable|disable|remove|info&gt;</span><span>MCP-ish tools from GitHub — off until you enable them</span></div>
+            <div class="command-line"><span class="cmd">!connect github</span><span>typed GitHub access — issues, PRs, CI, releases; writes ask y/N</span></div>
+            <div class="command-line"><span class="cmd">!connectors</span><span>connector status — connected account, target repo, live tools</span></div>
+            <div class="command-line"><span class="cmd">!pr</span><span>commit → push → PR from the session, one y/N to ship</span></div>
+            <div class="command-line"><span class="cmd">!compact [focus]</span><span>fold the conversation into the session digest now</span></div>
+            <div class="command-line"><span class="cmd">!retry [model]</span><span>re-run the last turn (model pin for that turn only)</span></div>
+            <div class="command-line"><span class="cmd">!mode [chat|plan|build|review|auto]</span><span>pick Moon's role — chat · plan (never silently implements) · build · review (read-only QA) · auto routing; persists until changed</span></div>
+            <div class="command-line"><span class="cmd">!security low|medium|high</span><span>device access level (restart to apply)</span></div>
+            <div class="command-line"><span class="cmd">!websearch</span><span>let the model search the web (small OpenRouter cost, off by default)</span></div>
+            <div class="command-line"><span class="cmd">!instructions</span><span>view / edit MOON.md standing rules</span></div>
+            <div class="command-line"><span class="cmd">!help</span><span>the full, grouped command list</span></div>
+            <div class="command-line"><span class="cmd">@file / @folder</span><span>attach a file or folder to this turn — project material, never a system prompt</span></div>
+            <div class="command-line"><span class="cmd">exit · quit</span><span>leave the REPL</span></div>
+          </div>
+        </section>
+
+        <section id="changelog" class="docs-section reveal">
+          <h2>Change log &amp; undo</h2>
+          <p>Every write, patch, delete, command and setting lands in a timestamped log — each file named for the exact Paris time it was created. Nothing disappears silently.</p>
+          <pre class="docs-pre"><code>log:[26/11/26]:[19:50:55 Europe/Paris]
+
+- type: write
+- summary: wrote src/validation.py
+- workspace: /sdcard/moon-prj/my-app
+- 42 lines
+
+---
+
+- type: command
+- summary: python -m pytest -q
+- output: 8 passed</code></pre>
+          <p><code>!changes 25</code> reviews the last 25 entries · <code>!undo</code> reverts the most recent AI changes · both are local, no account needed. On Windows, where <code>:</code> is not legal in a filename, the look-alike <code>꞉</code> colon is used (like the <code>⁄</code> for <code>/</code>).</p>
+        </section>
+
+        <section id="troubleshooting" class="docs-section reveal">
+          <h2>Troubleshooting</h2>
+          <ul>
+            <li><strong><code>moon doctor</code> first.</strong> Checks provider configuration (OpenRouter or OpenCode), OpenRouter connectivity when configured, and that all core files exist — then tells you what to fix.</li>
+            <li><strong>“API key required”</strong> — get a free OpenRouter key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>, then <code>moon setup</code>; or run <code>moon setup</code>, type <code>opencode</code>, and connect Go or Console with <code>!opencode</code>.</li>
+            <li><strong>Projects land inside Moon’s folder</strong> — you skipped storage access. Re-run <code>./install.sh</code> or <code>termux-setup-storage</code> on Termux.</li>
+            <li><strong><code>!security</code> “didn’t change anything”</strong> — modes apply after a restart. Exit and launch <code>moon</code> again.</li>
+            <li><strong>A build takes forever and gets killed</strong> — Gradle/Maven projects get much longer timeouts automatically; if yours still hits the cap, run it via a focused <code>!folder</code> so Moon sees less noise.</li>
+          </ul>
+        </section>
+
+        <section id="download" class="docs-section reveal">
+          <h2>Download</h2>
+          <p>Pick the release you want — all live on the versions page, with ZIPs, clone commands and release notes:</p>
+          <div class="download-actions">
+            <a class="btn btn-primary" href="versions.html">All versions &amp; downloads <span aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="https://github.com/n7xRqLm4Wk9/moon-test/releases/latest" target="_blank" rel="noopener">Latest release <span aria-hidden="true">↗</span></a>
+          </div>
+          <p class="docs-note">Verify what you downloaded: <code>cd moon-test && grep APP_VERSION config/settings.py</code>. Classic installs also check GitHub once per day at launch; launcher installs always run the latest release.</p>
+        </section>
+
+      </article>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container foot-inner">
+      <a class="brand" href="index.html" aria-label="Moon home"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><path d="M22.6 3.2A15 15 0 1 0 29 24.4 12.6 12.6 0 0 1 22.6 3.2Z" fill="#f5f5f5"/></svg><span class="brand-name">MOON</span></a>
+      <p>Open source · MIT · Built for Termux &amp; Linux</p>
+      <div class="foot-links">
+        <a href="https://github.com/n7xRqLm4Wk9/moon-test" target="_blank" rel="noopener">Repository ↗</a>
+        <a href="versions.html">Versions</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

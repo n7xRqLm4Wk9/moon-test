@@ -11,7 +11,7 @@ legacy short names in new code.
     from core.theme import ACCENT, DIM, TEXT, OK, WARN, ERR, RST
 
 Semantic roles:
-  ACCENT  brand purple — banners, headers, the active prompt
+  ACCENT  brand white — banners, headers, the active prompt (matches the site)
   DIM     secondary/quiet text (paths, hints, timestamps)
   TEXT    primary readable text
   OK      success
@@ -20,7 +20,7 @@ Semantic roles:
   RST     reset — every styled string should end with this
 """
 
-ACCENT = "\033[38;2;157;92;255m"   # brand purple
+ACCENT = "\033[38;2;255;255;255m"   # brand white, matching the website
 DIM    = "\033[90m"
 TEXT   = "\033[97m"
 OK     = "\033[92m"
@@ -31,10 +31,10 @@ RST    = "\033[0m"
 # ── Legacy aliases ──────────────────────────────────────────────────────────
 # Existing code across the project uses these short names. Keeping them as
 # aliases (rather than rewriting every call site in one pass) means the
-# fix is the single definition above, not a thousand find/replace edits
-# that are each individually low-risk but collectively easy to botch.
+# theme lives in one definition, not a thousand find/replace edits that
+# are each individually low-risk but collectively easy to botch.
 # CY and OR used to be two different mistakes for the same purple; they're
-# now explicitly the same name on purpose, not an accident.
+# now explicitly the same white accent on purpose, not an accident.
 CY  = ACCENT
 OR  = ACCENT
 WB  = TEXT

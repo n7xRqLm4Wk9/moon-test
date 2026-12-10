@@ -1,3 +1,4 @@
+from __future__ import annotations  # PEP 604 annotations stay strings on 3.8
 from typing import Optional
 import os
 from core.theme import ACCENT as CY, DIM, TEXT as WB, RST
@@ -88,11 +89,15 @@ def get_active_model() -> str:  return _active_model_id
 def get_active_label() -> str:  return _active_model_label
 def get_active_tags() -> list[str]: return _active_model_tags
 
+_local_results: dict = {}
+_opencode_results: dict = {}
+
+
 def _lookup(key: str) -> Optional[dict]:
-    """Resolve a selection key against either the curated MODELS list or
-    the current search-result set (search keys win on collision, since
-    they're more recently surfaced to the person)."""
-    return _search_results.get(key) or MODELS.get(key)
+    """Resolve a selection key against the local-model set, the
+    search-result set, or the curated MODELS list — most recently
+    surfaced first, since those are what the person just saw."""
+    return _local_results.get(key) or _opencode_results.get(key) or _search_results.get(key) or MODELS.get(key)
 
 def set_model(key: str) -> Optional[str]:
     global _active_model_id, _active_model_label, _active_model_tags
@@ -106,7 +111,9 @@ def set_model(key: str) -> Optional[str]:
 def set_default_model(key: str) -> Optional[str]:
     entry = _lookup(key)
     if not entry: return None
-    if key in _search_results:
+    if key in _search_results or key in _local_results or key in _opencode_results:
+        # volatile keys — there is no stable position in a live list, so
+        # nothing is persisted (same contract as search results)
         return set_model(key)
     try:
         with open(_CFG, "w") as f: f.write(key)
@@ -149,7 +156,9 @@ WEB_SEARCH_TOOL = {
 
 def call_resilient(messages: list, model: str, max_tokens: int = 8192,
                     temperature: float = 0.2, retries: int = 3,
-                    tools: list | None = None) -> tuple[str, Optional[str]]:
+                    tools: list | None = None,
+                    on_chunk=None,
+                    reasoning: Optional[str] = None) -> tuple[str, Optional[str]]:
     """
     Drop-in replacement for ai.openrouter_client.call_openrouter that adds
     one thing: if `model` turns out to be a dead/unrouted free model (see
@@ -162,11 +171,24 @@ def call_resilient(messages: list, model: str, max_tokens: int = 8192,
     short human-readable string describing the fallback that happened,
     meant to be shown to the person alongside the response.
     """
-    from ai.openrouter_client import call_openrouter, ModelUnavailableError
+    from ai.openrouter_client import call_openrouter, ModelUnavailableError, detect_provider
+
+    # Fallback candidates below are OpenRouter free models. Never switch
+    # providers behind the user's back for OpenCode/custom/local/direct.
+    if detect_provider(model) != "openrouter":
+        try:
+            content = call_openrouter(messages, model, max_tokens=max_tokens,
+                                       temperature=temperature, retries=retries,
+                                       tools=tools, on_chunk=on_chunk,
+                                       reasoning=reasoning)
+            return content, None
+        except ModelUnavailableError:
+            raise
 
     try:
         content = call_openrouter(messages, model, max_tokens=max_tokens,
-                                   temperature=temperature, retries=retries, tools=tools)
+                                   temperature=temperature, retries=retries, tools=tools,
+                                   on_chunk=on_chunk, reasoning=reasoning)
         return content, None
     except ModelUnavailableError as first_err:
         tried = {model}
@@ -177,7 +199,8 @@ def call_resilient(messages: list, model: str, max_tokens: int = 8192,
             tried.add(cand_id)
             try:
                 content = call_openrouter(messages, cand_id, max_tokens=max_tokens,
-                                           temperature=temperature, retries=1, tools=tools)
+                                           temperature=temperature, retries=1, tools=tools,
+                                           on_chunk=on_chunk)
             except ModelUnavailableError:
                 continue
             set_model(key)
@@ -274,3 +297,40 @@ def format_search_results(results: list[dict], query: str) -> str:
     lines.append(f"{CY}  └{'─'*48}┘{RST}")
     lines.append(f"{DIM}  !model <key>  to select, e.g. !model s1{RST}")
     return "\n".join(lines)
+
+# ── OpenCode models (Go / Console) ───────────────────────────────────────────
+def register_opencode_models(models: list[dict]) -> dict[str, dict]:
+    """Register a fetched OpenCode chat-model list under fresh "o1", "o2"…
+    keys so it selects through the normal !model path. Replaces the
+    previous OpenCode set. Callers must pass selectable models only;
+    OpenCode-only free models are awareness-only and must not receive keys."""
+    _opencode_results.clear()
+    for i, m in enumerate(models, 1):
+        _opencode_results[f"o{i}"] = {
+            "label": m.get("label") or m["id"],
+            "id": m["id"],
+            "free": bool(m.get("free")),
+            "tags": list(m.get("tags") or ["opencode"]),
+            "opencode_only_free": bool(m.get("opencode_only_free")),
+        }
+    return dict(_opencode_results)
+
+
+
+# ── Local models (Ollama etc.) ───────────────────────────────────────────────
+def register_local_models(models: list[dict]) -> dict[str, dict]:
+    """Register local models under fresh "l1", "l2"… keys so they become
+    selectable with !model lN. Replaces any previous local set."""
+    _local_results.clear()
+    for i, m in enumerate(models, 1):
+        _local_results[f"l{i}"] = {
+            "label": f"{m['name']} (local · Ollama)",
+            "id":    f"ollama/{m['name']}",
+            "free":  True,
+            "tags":  ["local", "free"],
+        }
+    return dict(_local_results)
+
+
+def local_selection_keys() -> list[str]:
+    return list(_local_results)

@@ -30,6 +30,7 @@ from __future__ import annotations
 import glob
 import itertools
 import os
+import posixpath
 import re
 import shlex
 from dataclasses import dataclass
@@ -288,6 +289,26 @@ def _command_positions(seg: list[str]) -> list[int]:
     return pos
 
 
+def command_names(cmd: str) -> list[str]:
+    """Command names a shell would actually run, using the same parser as the guard.
+
+    Used by the remote-command allowlist. Dynamic constructs are reported as
+    '<dynamic>' so callers fail closed instead of guessing at hidden commands.
+    """
+    text, dynamic, always = _preprocess(cmd)
+    if always or dynamic:
+        return ["<dynamic>"]
+    try:
+        tokens = _tokenize(text)
+    except ValueError:
+        return []
+    names: list[str] = []
+    for seg in _segments(tokens):
+        for i in _command_positions(seg):
+            names.append(_norm(seg[i]))
+    return names
+
+
 def _script_indexes(seg: list[str], i: int) -> list[int]:
     """Indexes in `seg` of the script/pattern argument of a sed/awk/grep at position i."""
     idx: list[int] = []
@@ -368,6 +389,10 @@ def _targets(variant: str, ctx: _Ctx) -> list[str]:
 
 
 def _check_resolved(target: str, ctx: _Ctx) -> str | None:
+    # a literal POSIX device path typed on any platform is device-safe by name
+    posix_target = posixpath.normpath(target.replace("\\", "/"))
+    if posix_target in SAFE_DEVICE_FILES:
+        return None
     p = _abs(target, ctx)
     if os.path.normpath(p) in SAFE_DEVICE_FILES:
         return None
@@ -410,11 +435,39 @@ def _token_candidates(tok: str) -> list[str]:
 
 
 # ── 4. the checks ─────────────────────────────────────────────────────────────
+def _long_path(p: str) -> str:
+    """Expand Windows 8.3 short names to the long form (no-op elsewhere)."""
+    if os.name != "nt":
+        return p
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(512)
+        n = ctypes.windll.kernel32.GetLongPathNameW(p, buf, len(buf))
+        if n > len(buf) - 1:
+            buf = ctypes.create_unicode_buffer(n + 1)
+            n = ctypes.windll.kernel32.GetLongPathNameW(p, buf, len(buf))
+        if n:
+            return buf.value
+    except Exception:
+        pass
+    return p
+
+
 def _protected_roots(ctx: _Ctx) -> set[str]:
     home = os.path.realpath(ctx.vars.get("HOME") or os.path.expanduser("~"))
     roots = {"/", home, os.path.dirname(home), "/sdcard", "/storage",
              "/storage/emulated", "/storage/emulated/0", "/data", "/data/data"}
-    return {os.path.realpath(r) for r in roots} | roots
+    # On Windows expanduser('~') follows USERPROFILE and ignores $HOME; the
+    # environment variable, when set, is still a home-like root worth protecting.
+    env_home = os.environ.get("HOME")
+    if env_home:
+        roots.add(os.path.realpath(env_home))
+        roots.add(env_home)
+    resolved = set()
+    for r in roots:
+        for cand in {r, os.path.realpath(r), _long_path(os.path.realpath(r))}:
+            resolved.add(os.path.normcase(cand))
+    return resolved
 
 
 def _check_rm(args: list[str], ctx: _Ctx) -> str | None:
@@ -434,7 +487,10 @@ def _check_rm(args: list[str], ctx: _Ctx) -> str | None:
             if _GLOB_CHARS.search(full):                 # rm -rf ~/*  -> its parent dir
                 base = full[:_GLOB_CHARS.search(full).start()]
                 probe = os.path.normpath(base[: base.rfind("/") + 1] or "/")
-            if probe in roots or os.path.realpath(probe) in roots:
+            rp = os.path.realpath(probe)
+            candidates = {os.path.normcase(probe), os.path.normcase(rp),
+                          os.path.normcase(_long_path(rp))}
+            if candidates & roots:
                 return f"refusing recursive delete of {probe}"
     return None
 

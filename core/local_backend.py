@@ -20,7 +20,11 @@ class LocalFileBackend(StorageBackend):
         """Map a relative '/'-separated path to an absolute disk path,
         refusing anything that would escape the workspace."""
         norm_path = path.replace("\\", "/").strip("/")
-        full = os.path.normpath(os.path.join(self.workspace, norm_path)) if norm_path else self.workspace
+        joined = os.path.join(self.workspace, norm_path) if norm_path else self.workspace
+        # realpath (not just normpath): a symlink inside the workspace that
+        # points elsewhere must not turn a "safe" relative path into a write
+        # or read outside the workspace.
+        full = os.path.realpath(joined)
         if full != self.workspace and not full.startswith(self.workspace + os.sep):
             raise StorageError(f"path outside workspace: {path}")
         return full

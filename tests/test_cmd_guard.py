@@ -7,8 +7,11 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.cmd_guard import check_command  # noqa: E402
 
-BLOCKED = ("/proc", "/sys", "/dev", "/etc", "/bin", "/sbin", "/usr/bin", "/usr/sbin",
-           "/data/data/com.termux/files/usr")
+# canonical forms as well, so the callback matches macOS's /private/etc
+BLOCKED = tuple({b for raw in
+                 ("/proc", "/sys", "/dev", "/etc", "/bin", "/sbin",
+                  "/usr/bin", "/usr/sbin", "/data/data/com.termux/files/usr")
+                 for b in (raw, os.path.realpath(raw))})
 
 
 def _within(p, base):
@@ -120,6 +123,7 @@ class TestObfuscation(GuardCase):
         for mode in ("strict", "low"):
             self.assertBlocked("cat $'\\x2fetc\\x2fpasswd'", mode)
 
+    @unittest.skipIf(os.name == "nt", "these obfuscation cases rely on a POSIX /etc")
     def test_globs_and_braces(self):
         for mode in ("strict", "low"):
             with self.subTest(mode=mode):
@@ -205,9 +209,10 @@ class TestInterpreters(GuardCase):
 
 class TestRecursiveDelete(GuardCase):
     def test_catastrophic_targets_refused_in_every_mode(self):
+        home_cased = self.home.replace("\\", "/")
         for cmd in ["rm -rf /", "rm -rf /*", "rm -rf ~", "rm -rf ~/*", "rm -rf $HOME",
                     "rm -rf /sdcard", "rm -rf /sdcard/*", "rm -fr /", "rm -r --force /",
-                    f"rm -rf {self.home}"]:
+                    f"rm -rf {home_cased}"]:
             for mode in ("strict", "low"):
                 with self.subTest(cmd=cmd, mode=mode):
                     self.assertBlocked(cmd, mode)

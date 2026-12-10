@@ -1,0 +1,47 @@
+# Publishes a SHA256SUMS asset with every release.
+#
+# Moon's launcher and in-app updater verify the release ZIP against this
+# file BEFORE extracting — a compromised or tampered release must never
+# reach an install. The sums cover the exact archive the launcher
+# downloads: the codeload ZIP of the tag.
+name: release-sums
+
+on:
+  release:
+    types: [published]
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  sums:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compute SHA256 of the tag ZIP and upload it as a release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: n7xRqLm4Wk9/moon-test
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) echo "not a release tag ($TAG) — nothing to do"; exit 0 ;;
+          esac
+          # the release may not exist yet right after the tag push — wait for it
+          for i in $(seq 1 30); do
+            if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then break; fi
+            echo "waiting for release $TAG to exist ($i/30)…"
+            sleep 10
+          done
+          gh release view "$TAG" --repo "$REPO" >/dev/null
+          curl -sSfL "https://codeload.github.com/${REPO}/zip/refs/tags/${TAG}" -o moon.zip
+          sha256sum moon.zip > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --repo "$REPO" --clobber

@@ -1,68 +1,118 @@
 #!/usr/bin/env python3
-import sys, os, argparse
+from __future__ import annotations  # keep PEP 604/585 annotations 3.8-safe
+import sys, os, argparse, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from config.settings import WORKSPACE_DIR, load_security_mode, _find_or_create_sandbox, storage_reachable
+from config.settings import WORKSPACE_DIR, load_security_mode, _find_or_create_sandbox, storage_reachable, APP_VERSION
 from ai.assistant import Assistant
-from ai.router import get_active_label
-from ai.openrouter_client import test_connection, _load_env_file
+from ai.router import get_active_label, get_active_model
+from ai.roles import normalize_mode, role_label
+from ai.openrouter_client import test_connection, _load_env_file, ModelUnavailableError
 from core.session_store import SessionStore
+from core.change_logger import ChangeLogger
 from core.theme import ACCENT as CY, DIM, TEXT as WB, ACCENT as OR, OK as GRN, ERR as RED, WARN as YL, RST
 
 BANNER = f"""\
-{CY}  ┌──────────────────────────┐
-  │{RST} Moon  ·  AI Terminal IDE {CY}│
-  │{RST} powered by OpenRouter    {CY}│
-  └──────────────────────────┘{RST}"""
+{CY}  Moon{RST} {DIM}· AI Terminal IDE · v{APP_VERSION}{RST}
+{DIM}  Say what you want changed. Type !help for commands.{RST}"""
+
+WELCOME_EXAMPLES = (
+    "add a function to utils.py that validates email addresses",
+    "fix the failing tests",
+    "what does this project do?",
+)
 
 # ── Required Python packages (all stdlib in Moon's case) ────────────────────────
 REQUIRED_PACKAGES = []  # Moon uses only stdlib — no pip packages required
 
 # ── Core files that must exist for Moon to function ─────────────────────────────
-CORE_FILES = [
-    "main.py",
-    "ai/__init__.py",
-    "ai/assistant.py",
-    "ai/router.py",
-    "ai/openrouter_client.py",
-    "ai/fusion.py",
-    "ai/browser.py",
-    "core/__init__.py",
-    "core/context_engine.py",
-    "core/file_manager.py",
-    "core/storage_backend.py",
-    "core/local_backend.py",
-    "core/project_scanner.py",
-    "core/analyser.py",
-    "core/cost_tracker.py",
-    "core/git_context.py",
-    "core/test_runner.py",
-    "core/web_fetch.py",
-    "core/session_store.py",
-    "core/theme.py",
-    "core/sanitize.py",
-    "config/__init__.py",
-    "config/settings.py",
-]
+def _runtime_files() -> list[str]:
+    """Every runtime Python module Moon ships, relative to the install root.
+
+    Generated from the tree so doctor cannot go green when a newly added
+    module is missing from an installation."""
+    root = os.path.dirname(os.path.abspath(__file__))
+    files = ["main.py", "api_server.py", "telegram_bot.py"]
+    for dirname in ("ai", "core", "config"):
+        base = os.path.join(root, dirname)
+        for name in sorted(os.listdir(base)):
+            if name.endswith(".py"):
+                files.append(f"{dirname}/{name}")
+    return files
+
+
+CORE_FILES = _runtime_files()
+
+
+def _opencode_ready() -> bool:
+    try:
+        from core.opencode import status
+        st = status()
+        return bool(st.get("go_connected") or st.get("console_connected"))
+    except Exception:
+        return False
+
+
+def explain_error(exc: BaseException) -> str:
+    """Turn common API failures into a next step a new user can actually take."""
+    if isinstance(exc, PermissionError):
+        return "the provider rejected the key — re-check the active provider (`moon setup` for OpenRouter, `!opencode` for OpenCode)"
+    if isinstance(exc, ConnectionError):
+        return "no internet — check your connection and try again"
+    if isinstance(exc, ModelUnavailableError):
+        return "that model isn't available right now — try !model"
+    msg = str(exc).lower()
+    if "api key missing" in msg or ("api key" in msg and "not set" in msg):
+        return "no API key yet — run `moon setup`"
+    if "model" in msg and "unavailable" in msg:
+        return "that model isn't available right now — try !model"
+    return str(exc)
+
+
+def normalize_api_key(raw: str) -> str:
+    """Accept keys pasted with quotes, spaces or a 'Bearer ' prefix."""
+    key = (raw or "").strip()
+    if key[:1] in ('"', "'") and key[-1:] == key[:1]:
+        key = key[1:-1].strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    return key
 
 
 def parse_args():
     p = argparse.ArgumentParser(
         prog="moon",
-        description="Moon — AI Terminal IDE powered by OpenRouter",
+        description="Moon — AI Terminal IDE powered by OpenRouter or OpenCode",
     )
     p.add_argument("--workspace", "-w", default=None,
                     help="Override workspace dir (bypasses security-mode sandboxing)")
+    p.add_argument("--version", "-V", action="version",
+                    version=f"Moon v{APP_VERSION}",
+                    help="Print the installed Moon version and exit")
     sub = p.add_subparsers(dest="subcommand")
     sub.add_parser("setup", help="Interactive setup: configure API key and test connection")
     sub.add_parser("doctor", help="Diagnose: check API key, connection, packages, files")
+    sub.add_parser("update", help="Check GitHub for a newer Moon and install it (asks first)")
     return p.parse_args()
 
 
 def get_prompt(assistant):
-    model = get_active_label().split("(")[0].strip()
-    scope = assistant.scope or "/"
-    return f"{DIM}[{model}]{RST} {OR}{scope}{RST} {WB}>{RST} "
+    """`[Auto Free . build] folder >` — mode, model tier and the role the
+    next/last turn resolves to, then the working folder."""
+    label = assistant.scope or os.path.basename(assistant.workspace) or "project"
+    try:
+        mode = normalize_mode(assistant.session.get_setting("mode", "auto"))
+    except Exception:
+        mode = "auto"
+    model_id = (get_active_model() or "").lower()
+    tier = "Free" if (model_id.endswith(":free")
+                      or model_id in ("openrouter/owl-alpha", "openrouter/free")) else "Paid"
+    if mode == "auto":
+        role = getattr(assistant, "_active_role", "build") or "build"
+        segment = f"Auto {tier} . {role}"
+    else:
+        segment = f"{role_label(mode).title()} {tier}"
+    return f"{DIM}[{segment}]{RST} {OR}{label}{RST} {WB}>{RST} "
 
 
 def resolve_workspace(explicit: str | None) -> tuple[str, str]:
@@ -75,23 +125,48 @@ def resolve_workspace(explicit: str | None) -> tuple[str, str]:
     return WORKSPACE_DIR, mode
 
 
-def pick_scope(assistant) -> None:
-    """IDE-style prompt at launch: pick the file/folder Moon is allowed
-    to work in for this session."""
-    print(assistant._file_cmd(""))
+def show_welcome_once(store=None) -> None:
+    """One-time starter prompts. A persisted flag stops this becoming noise."""
+    store = store or SessionStore()
+    if store.get_setting("seen_welcome") is True:
+        return
+    print(f"{DIM}  try one of these:{RST}")
+    for i, example in enumerate(WELCOME_EXAMPLES, 1):
+        print(f"  {DIM}{i}.{RST} {WB}{example}{RST}")
     print()
     try:
-        choice = input(f"{DIM}  scope ›{RST} ").strip()
-    except (KeyboardInterrupt, EOFError):
-        print(f"\n{DIM}  goodbye.{RST}")
-        sys.exit(0)
-    if not choice:
-        return
-    msg = assistant._file_cmd(choice)
-    print(msg, "\n")
+        store.set_setting("seen_welcome", True)
+    except Exception:
+        pass
+
+
+def show_working_folder(assistant) -> None:
+    """Show the single folder Moon works in. No launch-time picker: the
+    project folder is the default, and `!folder` is opt-in."""
+    here = os.path.relpath(assistant.root, assistant.workspace)
+    label = "the whole project" if here == "." else here
+    hint = ""
+    if here == "." and assistant.scanner.count_files() > 0:
+        # A beginner should never be asked to choose a scope at launch.
+        hint = f" {DIM}(Enter = work on the whole project){RST}"
+    print(f"{DIM}  working folder: {WB}{label}{RST}{hint}  "
+          f"{DIM}(change with !folder, reset with !folder /){RST}")
 
 
 # ── moon setup ──────────────────────────────────────────────────────────────────
+def mark_setup_complete(store=None) -> None:
+    """Record that onboarding finished successfully.
+
+    Without this flag, a device whose only state is an API key looks
+    "first launch" forever: run_setup() never touched SessionStore, so
+    every `moon` re-ran the wizard and its connection test.
+    """
+    try:
+        (store or SessionStore()).set_setting("setup_complete", True)
+    except Exception:
+        pass
+
+
 def run_setup():
     """Interactive setup: ask for OpenRouter API key, write it to
     config/api_key.env, test the connection with a real API call."""
@@ -102,7 +177,8 @@ def run_setup():
     print(f"{CY}  └{'─'*48}┘{RST}\n")
 
     moon_root = os.path.dirname(os.path.abspath(__file__))
-    env_path = os.path.join(moon_root, "config", "api_key.env")
+    moon_home = os.environ.get("MOON_HOME") or moon_root
+    env_path = os.path.join(moon_home, "config", "api_key.env")
 
     # Check if key already exists
     _load_env_file()
@@ -114,29 +190,60 @@ def run_setup():
         ok, msg = test_connection()
         if ok:
             print(f"{GRN}  ✓ {msg}{RST}")
+            mark_setup_complete()
             print(f"\n{GRN}  ✓ Setup complete!{RST} {DIM}Type 'moon' to start.{RST}\n")
             return
         else:
             print(f"{RED}  ✗ Connection failed: {msg}{RST}")
             print(f"{DIM}  Let's reconfigure your API key.{RST}\n")
 
-    # Ask for API key
-    print(f"{WB}  Get your free API key at: {CY}https://openrouter.ai/keys{RST}")
+    # OpenCode-only installs are valid. Ask anyway so `moon setup` can also add
+    # an OpenRouter key later; Enter keeps the existing OpenCode configuration.
+    opencode_ready = _opencode_ready()
+    if opencode_ready:
+        print(f"{GRN}  ✓ OpenCode is already configured{RST}")
+        print(f"{DIM}  Press Enter to keep it, or paste an OpenRouter key to add that too.{RST}")
+    else:
+        print(f"{WB}  Get your free API key at: {CY}https://openrouter.ai/keys{RST}")
+        print(f"{DIM}  Prefer OpenCode? Type {WB}opencode{RST}{DIM} — launch now, then run {WB}!opencode{RST}")
     print()
     try:
-        api_key = input(f"{CY}  Enter your OpenRouter API key: {RST}").strip()
+        api_key = input(f"{CY}  Enter your OpenRouter API key (or 'opencode'): {RST}").strip()
     except (KeyboardInterrupt, EOFError):
         print(f"\n{DIM}  Setup cancelled.{RST}")
         sys.exit(0)
+    if opencode_ready and not api_key:
+        mark_setup_complete()
+        print(f"{GRN}  ✓ Setup complete with OpenCode{RST} {DIM}— use !opencode list and !model o1.{RST}\n")
+        return
+    if api_key.lower() in ("opencode", "open code", "skip"):
+        mark_setup_complete()
+        if opencode_ready:
+            print(f"{GRN}  ✓ Setup complete with OpenCode{RST} {DIM}— use !opencode list and !model o1.{RST}\n")
+        else:
+            print(f"{GRN}  ✓ OpenCode path selected{RST}")
+            print(f"{DIM}  Launch Moon, run {WB}!opencode{RST}{DIM} to choose Go or Console, then {WB}!model o1{RST}{DIM}.{RST}\n")
+        return
 
+    api_key = normalize_api_key(api_key)
     if not api_key:
         print(f"{DIM}  No key entered. You can add it later to config/api_key.env{RST}")
         sys.exit(0)
+    if not api_key.startswith("sk-or-"):
+        print(f"{YL}  ⚠ that doesn't look like an OpenRouter key (should start with sk-or-).{RST}")
+        print(f"{DIM}  Free models need no card — a free key still starts sk-or-.{RST}\n")
+    else:
+        print(f"{DIM}  free models need no card — you're good to go.{RST}\n")
 
     # Write to config/api_key.env
     os.makedirs(os.path.dirname(env_path), exist_ok=True)
     with open(env_path, "w") as f:
         f.write(f'OPENROUTER_API_KEY="{api_key}"\n')
+    # The file holds a credential; don't leave it readable by other users.
+    try:
+        os.chmod(env_path, 0o600)
+    except OSError:
+        pass  # e.g. a filesystem without chmod (FAT/sdcard)
 
     # Set in environment for the test
     os.environ["OPENROUTER_API_KEY"] = api_key
@@ -147,6 +254,7 @@ def run_setup():
     ok, msg = test_connection()
     if ok:
         print(f"{GRN}  ✓ {msg}{RST}")
+        mark_setup_complete()
         print(f"\n{GRN}  ✓ Setup complete!{RST} {DIM}Type 'moon' to start.{RST}\n")
     else:
         print(f"{RED}  ✗ Connection failed: {msg}{RST}")
@@ -167,17 +275,20 @@ def run_doctor():
     moon_root = os.path.dirname(os.path.abspath(__file__))
     all_ok = True
 
-    # 1. API key check
+    # 1. API key check — OpenRouter or an OpenCode connection
     _load_env_file()
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
+    opencode_ready = _opencode_ready()
     if api_key and api_key != "your_openrouter_api_key_here":
         print(f"  {GRN}✓{RST} {WB}API key{RST} {DIM}— OPENROUTER_API_KEY is set{RST}")
+    elif opencode_ready:
+        print(f"  {GRN}✓{RST} {WB}Provider{RST} {DIM}— OpenCode is configured (OpenRouter not required){RST}")
     else:
-        print(f"  {RED}✗{RST} {WB}API key{RST} {DIM}— OPENROUTER_API_KEY not set{RST}")
-        print(f"    {DIM}run: moon setup{RST}")
+        print(f"  {RED}✗{RST} {WB}Provider{RST} {DIM}— OPENROUTER_API_KEY not set and OpenCode not connected{RST}")
+        print(f"    {DIM}run: moon setup, or connect OpenCode with !opencode{RST}")
         all_ok = False
 
-    # 2. Connection check (only if key exists)
+    # 2. Connection check (OpenRouter only; OpenCode has !opencode status)
     if api_key and api_key != "your_openrouter_api_key_here":
         print(f"  {DIM}· testing OpenRouter connection...{RST}", end="", flush=True)
         ok, msg = test_connection()
@@ -186,8 +297,10 @@ def run_doctor():
         else:
             print(f"\r  {RED}✗{RST} {WB}Connection{RST} {DIM}— {msg}{RST}")
             all_ok = False
+    elif opencode_ready:
+        print(f"  {GRN}✓{RST} {WB}Connection{RST} {DIM}— skipped (OpenCode configured; run !opencode status inside Moon){RST}")
     else:
-        print(f"  {RED}✗{RST} {WB}Connection{RST} {DIM}— skipped (no API key){RST}")
+        print(f"  {RED}✗{RST} {WB}Connection{RST} {DIM}— skipped (no provider configured){RST}")
         all_ok = False
 
     # 3. Python packages check
@@ -228,6 +341,17 @@ def run_doctor():
         print(f"  {RED}✗{RST} {WB}Session store{RST} {DIM}— error: {e}{RST}")
         all_ok = False
 
+    # 6. Install flavor — launcher (mooncode) vs classic install
+    from config.settings import MOON_HOME
+    install_root = os.path.dirname(os.path.abspath(__file__))
+    if os.environ.get("MOON_RUNTIME"):
+        print(f"  {GRN}✓{RST} {WB}Install{RST} {DIM}— mooncode launcher{RST}")
+        print(f"    {DIM}code: {install_root}  (versioned cache — safe to delete){RST}")
+        print(f"    {DIM}state: {MOON_HOME}  (api key, sessions, logs){RST}")
+    else:
+        print(f"  {GRN}✓{RST} {WB}Install{RST} {DIM}— classic install{RST}")
+        print(f"    {DIM}code + state: {install_root}{RST}")
+
     # Summary
     print()
     if all_ok:
@@ -238,12 +362,17 @@ def run_doctor():
 
 
 # ── First-launch detection ──────────────────────────────────────────────────────
-def is_first_launch() -> bool:
-    """Detect if this is the first time Moon is launched on this device
-    by checking if SessionStore has any prior state."""
+def is_first_launch(session=None) -> bool:
+    """Detect if this is the first time Moon is launched on this device.
+
+    `setup_complete` is the authoritative flag; the other two checks are
+    kept so installs upgraded from older Moon versions (which never wrote
+    the flag) don't re-run onboarding if they already have local state.
+    """
     try:
-        session = SessionStore()
-        # If there's no prior state at all, it's first launch
+        session = session or SessionStore()
+        if session.get_setting("setup_complete") is True:
+            return False
         last = session.last_project()
         has_settings = session.get_setting("security_mode") is not None
         return last is None and not has_settings
@@ -261,6 +390,18 @@ def main():
     if args.subcommand == "doctor":
         run_doctor()
         return
+    if args.subcommand == "update":
+        from core import updater
+        sys.exit(updater.force_update())
+
+    # Auto-update: one cached GitHub check per day. Silent, non-blocking,
+    # consent-based — MOON_NO_UPDATE_CHECK=1 disables it entirely.
+    try:
+        from core import updater
+        if updater.maybe_prompt() == "updated":
+            os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
+    except Exception:
+        pass
 
     # First-launch: run setup automatically
     if is_first_launch():
@@ -272,6 +413,11 @@ def main():
     os.makedirs(workspace, exist_ok=True)
 
     assistant = Assistant(workspace, security_mode=mode)
+    assistant.change_logger.log(
+        "session", "Moon started",
+        f"security={mode} · workspace={workspace}",
+        workspace=workspace,
+    )
 
     print()
     print(BANNER)
@@ -283,20 +429,25 @@ def main():
     print(f"\n{DIM}  workspace : {WB}{workspace}{RST}")
     print(f"{DIM}  security  : {OR}{mode}{RST}")
     if assistant.load_custom_instructions().strip():
-        print(f"{DIM}  MOON.md   : {GRN}✓ loaded{RST}")
-    print(f"{DIM}  !help · !model · !security · !file · exit{RST}\n")
+        print(f"{DIM}  MOON.md   : present · select with @MOON.md{RST}")
+    print(f"{DIM}  changes   : {WB}{ChangeLogger.LOG_DIR}{RST}")
+    print(f"{DIM}  !changes shows recent activity · !help lists everything{RST}\n")
 
-    pick_scope(assistant)
+    show_welcome_once()
+    show_working_folder(assistant)
+    print()
 
     while True:
         try:
             user_input = input(get_prompt(assistant)).strip()
         except (KeyboardInterrupt, EOFError):
+            assistant._log_change("session", "Moon stopped")
             print(f"\n{DIM}  goodbye.{RST}")
             sys.exit(0)
 
         if not user_input: continue
         if user_input.lower() in ("exit","quit","!exit","!quit"):
+            assistant._log_change("session", "Moon stopped")
             print(f"{DIM}  goodbye.{RST}")
             sys.exit(0)
 
@@ -317,11 +468,17 @@ def main():
                 print(f"{DIM}  {changed} file change{'s' if changed != 1 else ''} this turn "
                       f"· !undo to revert{RST}")
         except PermissionError as e:
-            print(f"\n{WB}  [auth error] {DIM}{e}{RST}\n")
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
         except ConnectionError as e:
-            print(f"\n{WB}  [network] {DIM}{e}{RST}\n")
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
+        except ModelUnavailableError as e:
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
+        except OSError as e:
+            # EnvironmentError (missing key) lands here. PermissionError is
+            # caught above, so this stays a distinct, actionable message.
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
         except Exception as e:
-            print(f"\n{WB}  [error] {DIM}{e}{RST}\n")
+            print(f"\n{WB}  {explain_error(e)}{RST}\n")
 
 if __name__ == "__main__":
     main()
