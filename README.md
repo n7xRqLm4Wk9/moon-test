@@ -4,6 +4,13 @@ A terminal AI coding assistant for Android (Termux) and Linux. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
+**v2.6.0** — Safer agent context, clearer installation and OpenCode usage.
+Select project conventions for a conversation with `@AGENT.md` or `@MOON.md`;
+other files and tool output remain lower-trust data. Moon applies a shared agent
+policy across providers and Fusion, but prompt-injection defenses are not a
+guarantee and the open-source prompt is not secret. `!opencode usage` shows
+Go plan-wide meters; cost and update diagnostics are clearer. The website puts
+`npm install -g mooncode` first, with source downloads optional.
 **v2.5.0** — OpenCode: Go or Console, side by side with OpenRouter.
 `!opencode` connects your OpenCode Go ($10/mo) or Console pay-as-you-go
 key — hidden key entry, verified before it is saved, stored in
@@ -128,7 +135,7 @@ mooncode
 
 ```bash
 mkdir -p ~/moon && cd ~/moon
-curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.5.0/launch.py
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.6.0/launch.py
 echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
 source ~/.bashrc
 moon                    # fetches the latest release itself, then starts
@@ -139,7 +146,7 @@ moon                    # fetches the latest release itself, then starts
 (2 newest releases kept, verified on every fetch). Already have a classic
 install? `export MOON_HOME=$HOME/moon` reuses your saved key, sessions and
 logs — nothing migrates. `MOON_NO_UPDATE_CHECK=1` runs cache-only;
-`MOON_TAG=v2.5.0` pins a release; offline starts fall back to the newest
+`MOON_TAG=v2.6.0` pins a release; offline starts fall back to the newest
 cached release.
 
 ### Option B — classic install

@@ -83,13 +83,14 @@
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal">
-          <h2>What’s new in 2.5.0</h2>
+          <h2>What’s new in 2.6.0</h2>
           <ul>
-            <li><strong>OpenCode (Go / Console).</strong> <code>!opencode</code> connects an OpenCode Go ($10/mo) or Console pay-as-you-go key — hidden entry, verified before it is saved, stored in <code>config/opencode.env</code> (chmod 600, git-ignored, never echoed). <code>!opencode list</code> discovers the live catalog and registers selectable chat models as <code>o1…oN</code> for <code>!model</code>; <code>!opencode use go|console</code> switches plan and refreshes those keys. Moon sends <code>mooncode/&lt;version&gt;</code> and a stable per-conversation <code>x-opencode-session</code> header. See <a href="#opencode">OpenCode</a>.</li>
-            <li><strong>OpenCode-only installs work.</strong> <code>moon setup</code> no longer requires an OpenRouter key: pick the OpenCode path (type <code>opencode</code> at the key prompt) or keep an existing OpenCode connection; <code>moon doctor</code> reports provider status for either backend. <code>api_key.env</code> is now written atomically with 0600 from the start.</li>
-            <li><strong>Hardening.</strong> Remote catalog strings (model ids, names, error bodies) are sanitized before display; unknown zero-price models are never auto-selectable; atomic, chmod-600 credential writes for both credentials stores.</li>
+            <li><strong>Safer agent context.</strong> A shared agent policy applies across providers and Fusion; explicitly select <code>@AGENT.md</code> or <code>@MOON.md</code> as lower-priority project conventions for the conversation. Other project files, web content and tool output are data. Prompt injection defenses are not foolproof and the open-source prompt is not secret. See <a href="#attachments">attachments</a>.</li>
+            <li><strong>Go usage.</strong> <code>!opencode usage</code> reads plan-wide 5-hour, weekly and monthly meters and reset times. Cost estimates disclose unknown prices and possible paid Go fallback.</li>
+            <li><strong>Release and update reliability.</strong> Notes files are checked before tagging, destination symlinks are refused, and update errors distinguish checksum failures from possible partial copies.</li>
+            <li><strong>Install made clear.</strong> The home page puts the npm command first; ZIP and clone options remain available.</li>
           </ul>
-          <p class="docs-note">Full release history — 2.4.1, 2.4.0, 2.3.0, 2.2.x, 2.1.0, 2.0.0 — with per-release notes and downloads lives on the <a href="versions.html">versions page</a>.</p>
+          <p class="docs-note">Full release history — 2.5.0, 2.4.1 and earlier — lives on the <a href="versions.html">versions page</a>.</p>
         </section>
 
         <section id="modes" class="docs-section reveal">
@@ -149,7 +150,7 @@ mooncode                       # fetches the latest release itself, then starts<
           <pre class="docs-pre"><code># 1. one permanent folder — this is YOURS (key, sessions, logs)
 mkdir -p ~/moon && cd ~/moon
 # 2. grab the ~9 KB launcher (once)
-curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.5.0/launch.py
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.6.0/launch.py
 # 3. point the alias at it
 echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
 source ~/.bashrc
@@ -159,8 +160,8 @@ moon</code></pre>
 
           <h3>Classic install (Termux &amp; Linux)</h3>
           <pre class="docs-pre"><code># 1. get the source (see versions.html for every release)
-curl -LO https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.5.0.zip
-unzip v2.5.0.zip && cd moon-test-2.5.0
+curl -LO https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.6.0.zip
+unzip v2.6.0.zip && cd moon-test-2.6.0
 # 2. install
 ./install.sh</code></pre>
           <p>The installer will: install Python if missing → on Termux, offer shared-storage access → ask for your OpenRouter API key — type <code>opencode</code> instead to launch now and connect Go or Console later (free OpenRouter models work without payment — get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>) → add <code>moon</code> and <code>runm</code> aliases to your shell config.</p>
