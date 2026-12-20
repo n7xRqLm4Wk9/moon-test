@@ -19,6 +19,7 @@ from ai.router import (get_active_model, get_active_label, set_model, set_defaul
                        register_search_results, format_search_results, MODELS,
                        get_active_tags, call_resilient, FreeModelsExhausted, WEB_SEARCH_TOOL,
                        register_opencode_models)
+from ai.router import call_resilient as _native_call_resilient
 from ai.browser import ModelBrowser
 from ai.fusion import Fusion, FusionError
 from ai.roles import (ROLES, MODES, normalize_mode, role_label, role_addendum,
@@ -1622,12 +1623,17 @@ class Assistant:
     def _native_tool_loop(self, msgs: list, max_tokens: int, model: str) -> str | None:
         """Call the model with tools, execute through the same guards as tags."""
         try:
-            result = call_openrouter(msgs, model, max_tokens=max_tokens,
-                                     tools=openai_tools(), retries=1, native=True)
+            result, note = _native_call_resilient(
+                msgs, model, max_tokens=max_tokens, tools=openai_tools(), retries=1,
+                native=True, request_func=call_openrouter)
+            if note:
+                model = get_active_model()
+                self._log_change("model", f"automatic fallback — {note}")
         except ToolsUnsupported:
             # Native rejected — remember, and let THIS turn fall through
             # to the JSON protocol.
             self._record_protocol(model, "json")
+            print("  Native tools unsupported — switching to JSON tools.")
             return None
         self._record_protocol(model, "native")   # first successful call proves it
         anthropic_direct = model.startswith("claude-")
@@ -1674,9 +1680,12 @@ class Assistant:
             try:
                 result = call_openrouter(msgs, model, max_tokens=max_tokens,
                                          tools=openai_tools(), retries=1, native=True)
-            except ToolsUnsupported:
-                self._record_protocol(model, "json")
-                return None
+            except Exception:
+                # Tool actions have already run: never replay this turn on another model.
+                raise FreeModelsExhausted(
+                    "Native model request failed after tool actions — giving up; "
+                    "try again later, pick another model with !model, or check the API key."
+                ) from None
         return (result.content or "") + "\n[tool turn limit reached]"
 
     # ── JSON tool protocol (middle tier — models without native tools) ──────────

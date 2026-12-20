@@ -165,17 +165,24 @@ def call_resilient(messages: list, model: str, max_tokens: int = 8192,
                     temperature: float = 0.2, retries: int = 3,
                     tools: list | None = None,
                     on_chunk=None,
-                    reasoning: Optional[str] = None) -> tuple[str, Optional[str]]:
+                    reasoning: Optional[str] = None,
+                    native: bool = False, request_func=None) -> tuple[str, Optional[str]]:
     """Call a model, trying a bounded number of free OpenRouter alternatives."""
     from ai.openrouter_client import (call_openrouter, ModelUnavailableError,
         RateLimitError, ModelResponseError, ModelRequestError, StreamInterrupted,
-        ToolsUnsupported, detect_provider)
+        ToolsUnsupported, NativeResult, detect_provider)
 
     def request(candidate, attempts):
-        result = call_openrouter(messages, candidate, max_tokens=max_tokens,
-                                 temperature=temperature, retries=attempts,
-                                 tools=tools, on_chunk=on_chunk, reasoning=reasoning)
-        if not isinstance(result, str) or not result.strip():
+        request_fn = request_func or call_openrouter
+        options = dict(max_tokens=max_tokens, temperature=temperature, retries=attempts,
+                       tools=tools, on_chunk=on_chunk, reasoning=reasoning)
+        if native:
+            options["native"] = True
+        result = request_fn(messages, candidate, **options)
+        if native:
+            if not isinstance(result, NativeResult) or not (result.content.strip() or result.tool_calls):
+                raise ModelResponseError("Model returned an unparseable response.")
+        elif not isinstance(result, str) or not result.strip():
             raise ModelResponseError("Model returned an unparseable response.")
         return result
 

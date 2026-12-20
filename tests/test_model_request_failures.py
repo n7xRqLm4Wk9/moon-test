@@ -149,3 +149,42 @@ class FreeFallbackTests(unittest.TestCase):
             with self.assertRaises(self.router.FreeModelsExhausted):
                 harness.assistant._json_tool_loop([], 100, 'test/model:free')
             self.assertEqual(call.call_count, 1)
+
+    def test_native_initial_failure_switches_using_assistant_patch_target(self):
+        from unittest.mock import Mock
+        import ai.assistant as assistant_module
+        from tests.fake_model import FakeModelHarness
+        with FakeModelHarness() as harness:
+            harness.assistant.thinking = Mock()
+            output = io.StringIO()
+            with patch.object(self.router, 'MODELS', self.models), \
+                 patch.object(self.router, 'find_free_models', return_value=self.candidates), \
+                 patch.object(self.router, 'set_model') as select, \
+                 patch.object(assistant_module, 'get_active_model', return_value='test/model1:free'), \
+                 patch.object(assistant_module, 'call_openrouter', side_effect=[
+                     client.ModelUnavailableError('secret'), client.NativeResult('done', [])]) as call, \
+                 redirect_stdout(output):
+                answer = harness.assistant._native_tool_loop([], 100, 'test/model0:free')
+            self.assertEqual(answer, 'done')
+            self.assertEqual(call.call_count, 2)
+            self.assertTrue(all(c.kwargs['native'] for c in call.call_args_list))
+            select.assert_called_once_with('1')
+            self.assertIn('switching to test/model1:free', output.getvalue())
+            self.assertNotIn('secret', output.getvalue())
+
+    def test_native_error_after_tool_actions_does_not_replay(self):
+        from unittest.mock import Mock
+        import ai.assistant as assistant_module
+        from tests.fake_model import FakeModelHarness
+        first = client.NativeResult('', [{'name': 'read_file', 'id': 'c', 'arguments': '{}'}])
+        with FakeModelHarness() as harness:
+            harness.assistant.thinking = Mock()
+            harness.assistant._execute_tool = Mock(return_value='ok')
+            with patch.object(assistant_module, 'call_openrouter', side_effect=[
+                    first, client.ModelRequestError('private response')]) as call:
+                with self.assertRaises(self.router.FreeModelsExhausted) as exc:
+                    harness.assistant._native_tool_loop([], 100, 'test/model0:free')
+            self.assertEqual(call.call_count, 2)
+            harness.assistant._execute_tool.assert_called_once()
+            self.assertIn('giving up', str(exc.exception))
+            self.assertNotIn('private response', str(exc.exception))
