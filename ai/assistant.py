@@ -120,6 +120,36 @@ def _claim_turn_command() -> None:
         budget.claim()
 
 
+def _has_background_job(cmd: str) -> bool:
+    """Recognize unquoted shell background operators, not && or redirects."""
+    quote = None
+    escaped = False
+    i = 0
+    while i < len(cmd):
+        char = cmd[i]
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == '#' and (i == 0 or cmd[i - 1].isspace() or cmd[i - 1] in ';|&()'):
+            newline = cmd.find('\n', i)
+            if newline < 0:
+                return False
+            i = newline
+        elif char == '&':
+            prev = cmd[i - 1] if i else ''
+            nxt = cmd[i + 1] if i + 1 < len(cmd) else ''
+            if prev not in ('&', '>', '<') and nxt not in ('&', '>'):
+                return True
+        i += 1
+    return False
+
+
 # ── Safety config ──────────────────────────────────────────────────────────────
 @dataclass
 class AssistantConfig:
@@ -3206,6 +3236,17 @@ class Assistant:
         interactive = interactive_timeout(cmd) is not None
         timeout = INTERACTIVE_TIMEOUT if interactive else cmd_timeout(cmd)
         try:
+            if _has_background_job(cmd):
+                # A background child can inherit captured pipes and keep them
+                # open indefinitely. Discard output rather than waiting on it.
+                r = subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, text=True,
+                                   timeout=timeout, cwd=self.root,
+                                   stdin=subprocess.DEVNULL)
+                if r.returncode:
+                    return f"[background shell exited with status {r.returncode}; no output was captured]"
+                return ("[Shell job started in the background; no output expected. "
+                        "This does not confirm the process is ready or still running.]")
             r = subprocess.run(cmd, shell=True, capture_output=True,
                                text=True, timeout=timeout, cwd=self.root,
                                stdin=subprocess.DEVNULL)
