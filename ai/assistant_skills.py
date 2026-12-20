@@ -188,6 +188,9 @@ def skill_command(assistant, args: list[str]) -> str:
         skills, diagnostics = discover_skills(assistant.workspace)
         lines = ['  Skills:']
         for name, skill in sorted(skills.items()):
+            if skill.tools is not None:
+                lines.append(f"  skill '{display_text(name)}' not loaded: the 'tools' field is not supported yet (not available).")
+                continue
             active = ' (active)' if getattr(assistant, '_active_skill', None) and assistant._active_skill.name == name else ''
             lines.append(f'  {display_text(name)} — {display_text(skill.description)}{active}')
         if not skills:
@@ -204,7 +207,7 @@ def skill_command(assistant, args: list[str]) -> str:
             details = '\n'.join('  ' + display_text(line) for line in diagnostics)
             return f'  Skill not found or invalid: {display_text(name)}.' + ('\n' + details if details else '')
         if skill.tools is not None:
-            return '  Skill cannot be activated: tool restrictions are not available.'
+            return f"  skill '{display_text(name)}' not loaded: the 'tools' field is not supported yet (not available)."
         # The preview is shown before state is changed, and contains no controls.
         print(f'  Skill: {display_text(skill.name)} ({skill.size} bytes)')
         print('  Preview (first five lines):')
@@ -220,7 +223,7 @@ def skill_suggestions(assistant, text: str) -> list[str]:
     skills, _ = discover_skills(assistant.workspace)
     query = text.casefold()
     return [skill.name for skill in skills.values()
-            if any(trigger.casefold() in query for trigger in skill.triggers)][:2]
+            if skill.tools is None and any(trigger.casefold() in query for trigger in skill.triggers)][:2]
 
 
 def active_skill_context(assistant) -> str:
