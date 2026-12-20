@@ -139,3 +139,13 @@ class FreeFallbackTests(unittest.TestCase):
         self.assertIn('!model', message)
         self.assertIn('API key', message)
         self.assertNotIn('secret', message)
+
+    def test_json_tool_path_does_not_retry_exhausted_fallbacks(self):
+        import ai.assistant as assistant_module
+        from tests.fake_model import FakeModelHarness
+        failure = self.router.FreeModelsExhausted('all free models failed')
+        with FakeModelHarness('unused') as harness, \
+             patch.object(assistant_module, 'call_resilient', side_effect=failure) as call:
+            with self.assertRaises(self.router.FreeModelsExhausted):
+                harness.assistant._json_tool_loop([], 100, 'test/model:free')
+            self.assertEqual(call.call_count, 1)
