@@ -123,3 +123,27 @@ class FreeFallbackTests(unittest.TestCase):
                     with self.assertRaises(type(error)):
                         self.router.call_resilient([], 'test/model0:free')
                 self.assertEqual(len(fake.fake.calls), 1)
+
+    def test_exhausted_message_reaches_cli_and_json_does_not_retry(self):
+        import main
+        import ai.assistant as assistant_module
+        from tests.fake_model import FakeModelHarness
+        failure = self.router.FreeModelsExhausted(
+            'Model unavailable — all free-model fallbacks failed; try again later, '
+            'pick another model with !model, or check the API key.')
+        self.assertEqual(main.explain_error(failure), str(failure))
+        with FakeModelHarness('unused') as harness, \
+             patch.object(assistant_module, 'call_resilient', side_effect=failure) as call:
+            with self.assertRaises(self.router.FreeModelsExhausted):
+                harness.assistant._json_tool_loop([], 100, 'test/model:free')
+            self.assertEqual(call.call_count, 1)
+
+    def test_candidate_exhaustion_reports_all_failed(self):
+        fake = FakeFailureModel(client.ModelRequestError('secret'),
+                                client.ModelResponseError('secret'))
+        with patch.object(self.router, 'MODELS', self.models), \
+             patch.object(self.router, 'find_free_models', return_value=self.candidates[:2]), \
+             patch.object(client, 'call_openrouter', fake), redirect_stdout(io.StringIO()):
+            with self.assertRaises(self.router.FreeModelsExhausted) as exc:
+                self.router.call_resilient([], 'test/model0:free')
+        self.assertIn('all free-model fallbacks failed', str(exc.exception))

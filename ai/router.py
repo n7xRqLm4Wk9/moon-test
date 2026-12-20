@@ -208,11 +208,13 @@ def call_resilient(messages: list, model: str, max_tokens: int = 8192,
 
     tried = {model}
     count = 0
+    limit_hit = False
     for key, label, tags in find_free_models():
         candidate = MODELS[key]["id"]
         if candidate in tried:
             continue
         if count >= MAX_FREE_FALLBACKS:
+            limit_hit = True
             break
         tried.add(candidate)
         count += 1
@@ -229,9 +231,10 @@ def call_resilient(messages: list, model: str, max_tokens: int = 8192,
         set_model(key)
         short = label.split("(")[0].strip()
         return content, f"switched to {short} for this and future turns"
+    outcome = ("fallback limit reached" if limit_hit else "all free-model fallbacks failed")
     raise FreeModelsExhausted(
-        f"{failure} — all free-model attempts failed or the fallback limit was reached; "
-        "try again later, pick another model with !model, or check the API key."
+        f"{failure} — {outcome}; try again later, pick another model with !model, "
+        "or check the API key."
     ) from None
 
 
