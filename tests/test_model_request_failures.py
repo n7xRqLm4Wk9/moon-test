@@ -188,3 +188,45 @@ class FreeFallbackTests(unittest.TestCase):
             harness.assistant._execute_tool.assert_called_once()
             self.assertIn('giving up', str(exc.exception))
             self.assertNotIn('private response', str(exc.exception))
+
+    def test_fusion_planner_reports_each_failure_and_final_advice(self):
+        import ai.fusion as fusion
+        agent = fusion.Fusion()
+        output = io.StringIO()
+        fake = FakeFailureModel(client.ModelUnavailableError('api-key-secret'),
+                                'invalid plan', client.RateLimitError('api-key-secret'),
+                                client.ModelRequestError('api-key-secret'))
+        with patch.object(fusion, 'call_openrouter', fake), redirect_stdout(output):
+            with self.assertRaises(fusion.FusionError) as exc:
+                agent.plan('build', '')
+        self.assertEqual(len(fake.fake.calls), 4)
+        self.assertEqual(len(output.getvalue().splitlines()), 3)
+        self.assertIn('unavailable', output.getvalue())
+        self.assertIn('unparseable', output.getvalue())
+        self.assertIn('rate-limited', output.getvalue())
+        self.assertIn('all planner attempts failed', str(exc.exception))
+        self.assertIn('try again later', str(exc.exception))
+        self.assertNotIn('api-key-secret', output.getvalue() + str(exc.exception))
+
+    def test_fusion_executor_stops_after_fallback_exhaustion(self):
+        import ai.fusion as fusion
+        agent = fusion.Fusion()
+        failure = self.router.FreeModelsExhausted('all free models failed')
+        with patch.object(fusion, 'call_resilient', side_effect=failure) as call:
+            with self.assertRaises(self.router.FreeModelsExhausted):
+                agent.execute([{'file': 'a', 'goal': 'a'}, {'file': 'b', 'goal': 'b'}], '')
+        self.assertEqual(call.call_count, 1)
+
+    def test_fusion_partial_and_verify_errors_do_not_include_raw_exception(self):
+        import ai.fusion as fusion
+        agent = fusion.Fusion()
+        secret = 'api-key-secret Authorization: Bearer api-key-secret'
+        with patch.object(fusion, 'call_resilient', side_effect=[RuntimeError(secret), ('done', None)]), \
+             redirect_stdout(io.StringIO()) as output:
+            result = agent.execute([{'file': 'a', 'goal': 'a'}, {'file': 'b', 'goal': 'b'}], '')
+        self.assertNotIn(secret, result + output.getvalue())
+        self.assertIn('continuing with the next subtask', output.getvalue())
+        with patch.object(fusion, 'call_openrouter', side_effect=RuntimeError(secret)):
+            ok, note = agent._verify('request', [], '')
+        self.assertTrue(ok)
+        self.assertNotIn(secret, note)

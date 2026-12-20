@@ -29,8 +29,10 @@ npm init), so the executor can handle mixed plans.
 from __future__ import annotations
 import os
 import re
-from ai.openrouter_client import call_openrouter
-from ai.router import MODELS, find_free_models, call_resilient, get_active_model
+from ai.openrouter_client import (call_openrouter, ModelUnavailableError, RateLimitError,
+                                  ModelResponseError)
+from ai.router import (MODELS, find_free_models, call_resilient, get_active_model,
+                       FreeModelsExhausted)
 from core.sanitize import sanitize_file_content, untrusted_block, cap_output
 from core.consistency import check_files, splice_writes
 from core.verify import check_syntax
@@ -240,15 +242,17 @@ class Fusion:
             {"role": "user", "content": ctx + user_input},
         ]
 
-        last_err = None
         if self.plan_override:
-            chain = [None]
-        for key in chain:
-            model_id = self.plan_override if key is None else _model_id_for_key(key)
-            if not model_id:
-                continue
-            if not self.plan_override and not _is_free_model(model_id):
-                continue
+            candidates = [self.plan_override]
+        else:
+            candidates = []
+            for key in chain:
+                model_id = _model_id_for_key(key)
+                if model_id and _is_free_model(model_id) and model_id not in candidates:
+                    candidates.append(model_id)
+
+        failure = "Planner unavailable"
+        for index, model_id in enumerate(candidates):
             try:
                 raw = call_openrouter(msgs, model_id, max_tokens=1500, temperature=0.1, retries=1)
                 self.last_plan_raw = raw
@@ -256,13 +260,25 @@ class Fusion:
                 if subtasks:
                     self.current_plan = subtasks
                     return subtasks
-            except Exception as e:
-                last_err = e
-                continue
+                failure = "Planner returned an unparseable plan"
+            except Exception as error:
+                if isinstance(error, ModelUnavailableError):
+                    failure = "Planner unavailable"
+                elif isinstance(error, RateLimitError):
+                    failure = "Planner rate-limited"
+                elif isinstance(error, (TimeoutError, ConnectionError)):
+                    failure = "Planner timed out or network failed"
+                elif isinstance(error, ModelResponseError):
+                    failure = "Planner returned an unparseable response"
+                else:
+                    failure = "Planner request failed"
+            if index + 1 < len(candidates):
+                print(f"  {failure} — switching to {candidates[index + 1]}.")
 
-        if last_err:
-            raise FusionError(f"all planner models failed; last error: {last_err}")
-        return []
+        raise FusionError(
+            f"{failure} — all planner attempts failed; try again later, "
+            "pick another model with !model, or check the API key."
+        ) from None
 
     @staticmethod
     def _parse_subtasks(raw: str) -> list[dict]:
@@ -302,6 +318,7 @@ class Fusion:
         scope_note = f"You may only touch files inside '{scope}/'.\n" if scope else ""
         outputs = []
         written_by_run: list[tuple[str, str]] = []  # (path, content), this run only
+        subtasks = subtasks[:MAX_SUBTASKS]
         for i, task in enumerate(subtasks, 1):
             if on_subtask_start:
                 on_subtask_start(i, len(subtasks), task)
@@ -378,10 +395,16 @@ class Fusion:
                     except Exception:
                         pass  # contract is best-effort, never fatal
                 outputs.append(raw)
-            except Exception as e:
-                # One subtask failing shouldn't discard the others
-                task_id = task.get("file") or task.get("cmd", "?")
-                outputs.append(f"<!-- subtask '{task_id}' failed: {e} -->")
+            except FreeModelsExhausted:
+                # All bounded fallbacks failed; do not repeat them for later tasks.
+                raise
+            except Exception:
+                # Keep other tasks, but never include upstream error text.
+                if i < len(subtasks):
+                    print("  Fusion subtask failed — continuing with the next subtask.")
+                elif outputs and any(not o.startswith("<!-- subtask") for o in outputs):
+                    print("  Fusion subtask failed — continuing with the remaining results.")
+                outputs.append(f"<!-- subtask {i} failed: model request failed -->")
 
         # Clear the plan after execution completes
         self.current_plan = []
@@ -525,8 +548,8 @@ class Fusion:
                 {"role": "user", "content": user}]
         try:
             raw = call_openrouter(msgs, model, max_tokens=300, temperature=0.1, retries=1)
-        except Exception as e:
-            return True, f"verify skipped ({e})"
+        except Exception:
+            return True, "verify skipped (model request failed)"
         first = (raw or "").strip().splitlines()[0].strip() if (raw or "").strip() else "PASS"
         m = re.match(r"(?i)^(PASS|FAIL)\b[:\-–—]?\s*(.*)$", first)
         if not m:
