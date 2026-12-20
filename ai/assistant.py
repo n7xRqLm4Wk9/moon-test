@@ -17,7 +17,7 @@ from ai.openrouter_client import (call_openrouter, clear_reply_meta, reply_meta,
                                   StreamInterrupted, ToolsUnsupported)
 from ai.router import (get_active_model, get_active_label, set_model, set_default_model,
                        register_search_results, format_search_results, MODELS,
-                       get_active_tags, call_resilient, FreeModelsExhausted, WEB_SEARCH_TOOL,
+                       get_active_tags, call_resilient, WEB_SEARCH_TOOL,
                        register_opencode_models)
 from ai.browser import ModelBrowser
 from ai.fusion import Fusion, FusionError
@@ -1699,8 +1699,6 @@ class Assistant:
         for turn in range(4):                 # bounded, no runaway tool loops
             try:
                 raw, _note = call_resilient(proto, model, max_tokens=max_tokens)
-            except FreeModelsExhausted:
-                raise
             except Exception:
                 return None
             calls = json_calls_from(raw)

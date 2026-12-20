@@ -664,11 +664,13 @@ def call_openrouter(messages: list, model: str,
                     reason = ("\nOpenCode free-tier chat models are reserved for the OpenCode client. "
                               "Use a paid model, an OpenCode Go model included in your plan, "
                               "or run the opencode CLI for the free models.")
-                    raise PermissionError(f"OpenCode refused the model (HTTP 403).{reason}") from None
+                    safe_model = opencode_client.clean_text(model, 128)
+                    raise PermissionError(f"OpenCode refused '{safe_model}' (HTTP 403).{reason}")
                 raise PermissionError(f"OpenCode auth failed (HTTP {e.code}) — check the API key.") from None
             if e.code in (401, 403):
                 raise PermissionError(f"Auth failed for '{provider}' — check the API key.") from None
             if provider == "opencode" and e.code == 404:
+                safe_model = opencode_client.clean_text(model, 128)
                 raise ModelUnavailableError("Model unavailable (HTTP 404) — giving up.") from None
             if e.code == 404 or (e.code in (400, 502, 503) and model.endswith(":free")):
                 raise ModelUnavailableError(
@@ -679,9 +681,10 @@ def call_openrouter(messages: list, model: str,
         except urllib.error.URLError as e:
             if provider == "ollama":
                 raise ConnectionError(
-                    "cannot reach the local model server — check that it is running "
-                    "and try again."
-                ) from None
+                    f"cannot reach the local model server — is it running?\n"
+                    f"  tried: {url}\n"
+                    f"  ollama serve  (or set MOON_OLLAMA_URL, e.g. http://192.168.1.10:11434)"
+                ) from e
             if attempt < retries:
                 print("  Network error — waiting 1.5s before retrying.")
                 time.sleep(1.5)

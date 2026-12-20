@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config.settings import WORKSPACE_DIR, load_security_mode, _find_or_create_sandbox, storage_reachable, APP_VERSION
 from ai.assistant import Assistant
-from ai.router import get_active_model, FreeModelsExhausted
+from ai.router import get_active_model
 from ai.roles import normalize_mode, role_label
 from ai.openrouter_client import test_connection, _load_env_file, ModelUnavailableError
 from core.session_store import SessionStore
@@ -55,8 +55,6 @@ def _opencode_ready() -> bool:
 
 def explain_error(exc: BaseException) -> str:
     """Turn common API failures into a next step a new user can actually take."""
-    if isinstance(exc, FreeModelsExhausted):
-        return str(exc)
     if isinstance(exc, PermissionError):
         return "the provider rejected the key — re-check the active provider (`moon setup` for OpenRouter, `!opencode` for OpenCode)"
     if isinstance(exc, ConnectionError):
