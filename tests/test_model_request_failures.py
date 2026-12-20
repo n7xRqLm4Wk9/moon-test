@@ -230,3 +230,38 @@ class FreeFallbackTests(unittest.TestCase):
             ok, note = agent._verify('request', [], '')
         self.assertTrue(ok)
         self.assertNotIn(secret, note)
+
+    def test_model_errors_never_echo_keys_headers_urls_or_upstream_body(self):
+        from contextlib import redirect_stdout
+        secret = 'secret-api-value'
+        raw = 'Authorization: Bearer ' + secret + ' raw-provider-body'
+        def http_error(req, **kwargs):
+            raise urllib.error.HTTPError(req.full_url, 403, raw, {}, io.BytesIO(raw.encode()))
+        with patch.dict(client.KEYS, {'opencode': lambda: secret}), \
+             patch.object(client.opencode_client, 'active_root', return_value='https://example.invalid'), \
+             patch.object(client.urllib.request, 'urlopen', side_effect=http_error):
+            with self.assertRaises(PermissionError) as exc:
+                client.call_openrouter([], 'opencode/' + secret + '-free', retries=1)
+        message = str(exc.exception)
+        self.assertIn('403', message)
+        self.assertNotIn(secret, message)
+        self.assertNotIn('Authorization', message)
+        self.assertNotIn('raw-provider-body', message)
+
+        private_url = 'http://user:' + secret + '@example.invalid/v1/chat/completions'
+        with patch('ai.local_models.local_chat_url', return_value=private_url), \
+             patch.object(client.urllib.request, 'urlopen', side_effect=urllib.error.URLError(raw)):
+            with self.assertRaises(ConnectionError) as exc:
+                client.call_openrouter([], 'ollama/llama', retries=1)
+        self.assertIn('ollama serve', str(exc.exception))
+        self.assertNotIn(secret, str(exc.exception))
+        self.assertNotIn('Authorization', str(exc.exception))
+
+        with patch.dict(os.environ, {'OPENROUTER_API_KEY': secret}), \
+             patch.object(client.urllib.request, 'urlopen', side_effect=urllib.error.URLError(raw)):
+            ok, summary = client.test_connection()
+            self.assertFalse(ok)
+            with self.assertRaises(ConnectionError) as exc:
+                client.search_models('test')
+        self.assertNotIn(secret, summary + str(exc.exception))
+        self.assertNotIn('Authorization', summary + str(exc.exception))
