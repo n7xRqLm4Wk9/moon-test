@@ -179,6 +179,49 @@ def discover_skills(project: str, home: str | None = None) -> tuple[dict[str, Sk
     return result, diagnostics
 
 
+
+def init_skill(workspace: str, name: str) -> str:
+    """Create a text-only project skill without following symlinks or overwriting."""
+    if not _NAME.fullmatch(name):
+        return '  Invalid skill name.'
+    # Descriptor-relative mkdir/open keeps every operation anchored under the
+    # workspace even if another process renames directories during creation.
+    if not (hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'O_DIRECTORY')
+            and os.open in os.supports_dir_fd and os.mkdir in os.supports_dir_fd):
+        return '  Skill initialization is unavailable on this platform: safe directory access is unsupported.'
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, 'O_CLOEXEC', 0)
+    fds = []
+    try:
+        root = os.open(workspace, flags)
+        fds.append(root)
+        parent = root
+        for part in ('.moon', 'skills'):
+            try:
+                os.mkdir(part, 0o700, dir_fd=parent)
+            except FileExistsError:
+                pass
+            parent = os.open(part, flags, dir_fd=parent)
+            fds.append(parent)
+        try:
+            os.mkdir(name, 0o700, dir_fd=parent)
+        except FileExistsError:
+            return f"  Skill '{display_text(name)}' already exists; nothing overwritten."
+        directory = os.open(name, flags, dir_fd=parent)
+        fds.append(directory)
+        descriptor = os.open('SKILL.md', os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                             | os.O_NOFOLLOW | getattr(os, 'O_CLOEXEC', 0),
+                             0o600, dir_fd=directory)
+        template = (f"---\nname: {name}\ndescription: Describe this skill\n---\n\n"
+                    "Add project instructions here.\n")
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as file:
+            file.write(template)
+        return f"  Created skill '{display_text(name)}' in .moon/skills/."
+    except OSError:
+        return '  Could not safely create skill; check the skills folder and permissions.'
+    finally:
+        for descriptor in reversed(fds):
+            os.close(descriptor)
+
 def skill_command(assistant, args: list[str]) -> str:
     """Handle explicit skill selection. A skill never executes its body."""
     if args == ['off']:
@@ -197,6 +240,8 @@ def skill_command(assistant, args: list[str]) -> str:
             lines.append('  No valid skills found.')
         lines.extend('  ' + display_text(line) for line in diagnostics)
         return '\n'.join(lines)
+    if len(args) == 2 and args[0] == 'init':
+        return init_skill(assistant.workspace, args[1])
     if len(args) == 2 and args[0] == 'use':
         name = args[1]
         if not _NAME.fullmatch(name):
@@ -215,7 +260,7 @@ def skill_command(assistant, args: list[str]) -> str:
             print('  ' + display_text(line))
         assistant._active_skill = skill
         return f'  Skill {display_text(skill.name)} active.'
-    return '  Usage: !skill list | !skill use <name> | !skill off'
+    return '  Usage: !skill list | !skill use <name> | !skill off | !skill init <name>'
 
 
 def skill_suggestions(assistant, text: str) -> list[str]:

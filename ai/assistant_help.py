@@ -74,7 +74,7 @@ def _help_groups():
             ("!git", "branch, status, diff"),
         ]),
         ("SESSION", [
-            ("!skill list|use <name>|off", "list, activate or turn off a skill"),
+            ("!skill list|use|off|init", "list, activate, turn off or create a skill"),
             ("!compact [focus]", "fold the conversation into the digest now"),
             ("!retry [model]", "re-run the last turn (optional model pin)"),
         ]),
