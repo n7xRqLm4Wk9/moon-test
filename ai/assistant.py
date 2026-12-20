@@ -697,10 +697,17 @@ class Assistant:
                 print(f"{DIM}    files touched: {shown} · type !undo to revert{RST}")
             if cmds:
                 print(f"{DIM}    commands run: {'; '.join(cmds[:3])}{RST}")
+        from ai.assistant_skills import active_skill_context, SkillError
         try:
+            command = (user_input or "").strip().lower()
+            if getattr(self, "_active_skill", None) is not None and not (
+                    command == "!skill" or command.startswith("!skill ")):
+                active_skill_context(self)
             out = self._chat_impl(user_input)
             self._maybe_cost_warning()
             return out
+        except SkillError:
+            return "Active skill changed or became invalid — use !skill off or select it again."
         finally:
             checkpoint.clear()
 
