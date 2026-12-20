@@ -694,10 +694,8 @@ digest instead of being dropped, and mid-turn file/command actions are
 checkpointed to `$MOON_HOME/config/checkpoint.json` so an interrupted turn
 is reported once on the next start. Anthropic requests get
 `cache_control` on the system prefix (prompt caching); OpenAI caches
-automatically. The GitHub Actions
-equivalent is kept at `docs/ci-tests.yml`; copy it to
-`.github/workflows/tests.yml` when the GitHub token has the `workflows`
-permission (this sandbox's token does not, so it cannot push that path).
+automatically. GitHub Actions runs the suite using the workflow at
+`.github/workflows/tests.yml`.
 
 `tools/check_models.py` verifies every OpenRouter model id in Moon's
 built-in list still exists on the OpenRouter API:
