@@ -43,3 +43,83 @@ class RequestFailureTests(unittest.TestCase):
             with self.assertRaises(client.ModelRequestError) as exc:
                 client.call_openrouter([], 'test/model:free', retries=1)
         self.assertNotIn('api-key-secret', str(exc.exception))
+
+
+class FakeFailureModel:
+    """Adapt the shared deterministic fake model to the client call contract."""
+    def __init__(self, *outputs):
+        from tests.fake_model import FakeModel
+        self.fake = FakeModel(*outputs)
+
+    def __call__(self, messages, model=None, **kwargs):
+        value, _ = self.fake(messages, model=model, **kwargs)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+
+class FreeFallbackTests(unittest.TestCase):
+    def setUp(self):
+        from ai import router
+        self.router = router
+        self.models = {
+            str(i): {'id': 'test/model%d:free' % i, 'label': 'Model %d' % i,
+                     'tags': ['free']}
+            for i in range(5)
+        }
+        self.candidates = [(key, value['label'], value['tags'])
+                           for key, value in self.models.items()]
+
+    def test_each_failure_switches_once_without_leaking_exception(self):
+        cases = [
+            (client.RateLimitError('secret-key'), 'rate-limited'),
+            (client.ModelRequestError('secret-key'), 'request failed'),
+            (TimeoutError('secret-key'), 'timed out'),
+            (client.ModelUnavailableError('secret-key'), 'unavailable'),
+            (client.ModelResponseError('secret-key'), 'unparseable'),
+            ('', 'unparseable'),
+        ]
+        for error, text in cases:
+            with self.subTest(error=error):
+                fake = FakeFailureModel(error, 'answer')
+                out = io.StringIO()
+                with patch.object(self.router, 'MODELS', self.models), \
+                     patch.object(self.router, 'find_free_models', return_value=self.candidates), \
+                     patch.object(self.router, 'set_model') as select, \
+                     patch.object(client, 'call_openrouter', fake), redirect_stdout(out):
+                    answer, note = self.router.call_resilient([], 'test/model0:free')
+                self.assertEqual(answer, 'answer')
+                self.assertEqual(len(fake.fake.calls), 2)
+                self.assertIn(text, out.getvalue())
+                self.assertIn('switching to test/model1:free', out.getvalue())
+                self.assertEqual(len(out.getvalue().splitlines()), 1)
+                self.assertNotIn('secret-key', out.getvalue() + note)
+                select.assert_called_once_with('1')
+
+    def test_all_fallbacks_fail_reports_advice_and_limit(self):
+        fake = FakeFailureModel(*[client.ModelUnavailableError('secret-key') for _ in range(6)])
+        out = io.StringIO()
+        with patch.object(self.router, 'MODELS', self.models), \
+             patch.object(self.router, 'find_free_models', return_value=self.candidates), \
+             patch.object(self.router, 'set_model') as select, \
+             patch.object(client, 'call_openrouter', fake), redirect_stdout(out):
+            with self.assertRaises(self.router.FreeModelsExhausted) as exc:
+                self.router.call_resilient([], 'test/model0:free')
+        self.assertEqual(len(fake.fake.calls), 1 + self.router.MAX_FREE_FALLBACKS)
+        self.assertEqual(len(out.getvalue().splitlines()), self.router.MAX_FREE_FALLBACKS)
+        self.assertIn('limit', str(exc.exception))
+        self.assertIn('try again later', str(exc.exception))
+        self.assertIn('!model', str(exc.exception))
+        self.assertIn('API key', str(exc.exception))
+        self.assertNotIn('secret-key', out.getvalue() + str(exc.exception))
+        select.assert_not_called()
+
+    def test_auth_and_interrupted_stream_do_not_fallback(self):
+        for error in (PermissionError('denied'), client.StreamInterrupted('partial')):
+            with self.subTest(error=error):
+                fake = FakeFailureModel(error, 'answer')
+                with patch.object(client, 'call_openrouter', fake), \
+                     patch.object(self.router, 'find_free_models', side_effect=AssertionError('no fallback')):
+                    with self.assertRaises(type(error)):
+                        self.router.call_resilient([], 'test/model0:free')
+                self.assertEqual(len(fake.fake.calls), 1)

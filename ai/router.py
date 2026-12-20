@@ -154,61 +154,85 @@ WEB_SEARCH_TOOL = {
 }
 
 
+MAX_FREE_FALLBACKS = 3
+
+
+class FreeModelsExhausted(RuntimeError):
+    """No bounded free-model fallback produced a usable reply."""
+
+
 def call_resilient(messages: list, model: str, max_tokens: int = 8192,
                     temperature: float = 0.2, retries: int = 3,
                     tools: list | None = None,
                     on_chunk=None,
                     reasoning: Optional[str] = None) -> tuple[str, Optional[str]]:
-    """
-    Drop-in replacement for ai.openrouter_client.call_openrouter that adds
-    one thing: if `model` turns out to be a dead/unrouted free model (see
-    ModelUnavailableError), automatically retry against a different free
-    model from the curated list instead of surfacing a raw HTTP error —
-    and if that fallback works, switch the session's active model so the
-    *next* turn doesn't hit the same dead end again.
+    """Call a model, trying a bounded number of free OpenRouter alternatives."""
+    from ai.openrouter_client import (call_openrouter, ModelUnavailableError,
+        RateLimitError, ModelResponseError, ModelRequestError, StreamInterrupted,
+        ToolsUnsupported, detect_provider)
 
-    Returns (content, note). `note` is None on the ordinary path, or a
-    short human-readable string describing the fallback that happened,
-    meant to be shown to the person alongside the response.
-    """
-    from ai.openrouter_client import call_openrouter, ModelUnavailableError, detect_provider
+    def request(candidate, attempts):
+        result = call_openrouter(messages, candidate, max_tokens=max_tokens,
+                                 temperature=temperature, retries=attempts,
+                                 tools=tools, on_chunk=on_chunk, reasoning=reasoning)
+        if not isinstance(result, str) or not result.strip():
+            raise ModelResponseError("Model returned an unparseable response.")
+        return result
 
-    # Fallback candidates below are OpenRouter free models. Never switch
-    # providers behind the user's back for OpenCode/custom/local/direct.
-    if detect_provider(model) != "openrouter":
-        try:
-            content = call_openrouter(messages, model, max_tokens=max_tokens,
-                                       temperature=temperature, retries=retries,
-                                       tools=tools, on_chunk=on_chunk,
-                                       reasoning=reasoning)
-            return content, None
-        except ModelUnavailableError:
-            raise
+    def reason(error):
+        if isinstance(error, ModelUnavailableError):
+            return "Model unavailable"
+        if isinstance(error, RateLimitError):
+            return "Model rate-limited"
+        if isinstance(error, (TimeoutError, ConnectionError)):
+            return "Model timed out or network failed"
+        if isinstance(error, ModelResponseError):
+            return "Model returned an unparseable response"
+        return "Model request failed"
 
     try:
-        content = call_openrouter(messages, model, max_tokens=max_tokens,
-                                   temperature=temperature, retries=retries, tools=tools,
-                                   on_chunk=on_chunk, reasoning=reasoning)
-        return content, None
-    except ModelUnavailableError as first_err:
-        tried = {model}
-        for key, label, tags in find_free_models():
-            cand_id = MODELS[key]["id"]
-            if cand_id in tried:
-                continue
-            tried.add(cand_id)
-            try:
-                content = call_openrouter(messages, cand_id, max_tokens=max_tokens,
-                                           temperature=temperature, retries=1, tools=tools,
-                                           on_chunk=on_chunk)
-            except ModelUnavailableError:
-                continue
-            set_model(key)
-            short = label.split("(")[0].strip()
-            note = f"'{model}' is unavailable right now — switched to {short} for this and future turns"
-            return content, note
-        # every fallback candidate also failed — surface the original error
-        raise first_err
+        return request(model, retries), None
+    except (StreamInterrupted, ToolsUnsupported, PermissionError):
+        raise
+    except (ModelUnavailableError, RateLimitError, ModelResponseError,
+            ModelRequestError, TimeoutError, ConnectionError, RuntimeError) as error:
+        if detect_provider(model) != "openrouter":
+            raise
+        is_free = (model.endswith(":free") or model == "openrouter/free" or
+                   any(entry.get("id") == model and "free" in entry.get("tags", [])
+                       for entry in list(MODELS.values()) + list(_search_results.values())))
+        # Preserve the old unavailable-model fallback for OpenRouter selections.
+        if not is_free and not isinstance(error, ModelUnavailableError):
+            raise
+        failure = reason(error)
+
+    tried = {model}
+    count = 0
+    for key, label, tags in find_free_models():
+        candidate = MODELS[key]["id"]
+        if candidate in tried:
+            continue
+        if count >= MAX_FREE_FALLBACKS:
+            break
+        tried.add(candidate)
+        count += 1
+        # Candidate IDs come from the curated list, never from exception text.
+        print(f"  {failure} — switching to {candidate}.")
+        try:
+            content = request(candidate, 1)
+        except (StreamInterrupted, ToolsUnsupported, PermissionError):
+            raise
+        except (ModelUnavailableError, RateLimitError, ModelResponseError,
+                ModelRequestError, TimeoutError, ConnectionError, RuntimeError) as error:
+            failure = reason(error)
+            continue
+        set_model(key)
+        short = label.split("(")[0].strip()
+        return content, f"switched to {short} for this and future turns"
+    raise FreeModelsExhausted(
+        f"{failure} — all free-model attempts failed or the fallback limit was reached; "
+        "try again later, pick another model with !model, or check the API key."
+    ) from None
 
 
 def find_free_models() -> list[tuple[str, str, list[str]]]:

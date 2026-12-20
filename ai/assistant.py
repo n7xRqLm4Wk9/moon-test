@@ -1929,7 +1929,6 @@ class Assistant:
                     + "\n\n[interrupted — nothing was applied]")
         self._last_reply_meta = reply_meta()
         if note:
-            tool_line("", "Model switched", note, running=False)
             self._log_change("model", f"automatic fallback — {note}")
         return content
 
