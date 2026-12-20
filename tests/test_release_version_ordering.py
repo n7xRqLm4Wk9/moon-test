@@ -6,20 +6,15 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from config.settings import APP_VERSION
 from core import updater
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def next_major():
-    major = int(APP_VERSION.split('.')[0]) + 1
-    return '.'.join(map(str, (major, 0, 0)))
-
 
 class ReleaseVersionOrderingTests(unittest.TestCase):
     def test_updater_orders_numeric_versions(self):
-        for newer, older in ((next_major(), APP_VERSION), ('2.10.0', '2.9.0')):
+        for newer, older in (('3.0.0', '2.6.0'), ('2.10.0', '2.9.0')):
             with self.subTest(newer=newer, older=older):
                 self.assertTrue(updater.is_newer(newer, older))
                 self.assertFalse(updater.is_newer(older, newer))
@@ -31,7 +26,7 @@ class ReleaseVersionOrderingTests(unittest.TestCase):
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             with self.subTest(launcher=str(launcher)), tempfile.TemporaryDirectory() as root:
-                expected = [f'v{APP_VERSION}', 'v2.9.0', 'v2.10.0', f'v{next_major()}']
+                expected = ['v2.6.0', 'v2.9.0', 'v2.10.0', 'v3.0.0']
                 for tag in reversed(expected):
                     directory = Path(root) / tag
                     directory.mkdir()

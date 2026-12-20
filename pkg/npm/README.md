@@ -43,4 +43,5 @@ Fail-soft offline behavior is unchanged. Re-sync: `launch.py` in this
 folder is byte-identical to the repo-root `launch.py`.
 
 `mooncode@2.5.0` and `mooncode@2.6.0` are available on npm. The launcher
-continues to fetch the current verified GitHub release at run time.
+continues to fetch the current verified GitHub release at run time; the npm
+package version and GitHub release version may differ.

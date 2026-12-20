@@ -4,6 +4,10 @@ A terminal AI coding assistant for Android (Termux) and Linux. Chat in plain
 English — Moon reads and writes files, runs commands, runs tests, lints
 code, and fixes its own mistakes in a loop, all from a single REPL.
 
+**v3.0.0** — Skills, diagnostics and clearer model failures. Select reusable
+project or global instructions with `!skill`, and run read-only checks with
+`!doctor`. See the [release notes](docs/releases/v3.0.0.md).
+
 **v2.6.0** — Safer agent context, clearer installation and OpenCode usage.
 Select project conventions for a conversation with `@AGENT.md` or `@MOON.md`;
 other files and tool output remain lower-trust data. Moon applies a shared agent
@@ -137,7 +141,7 @@ mooncode
 
 ```bash
 mkdir -p ~/moon && cd ~/moon
-curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.6.0/launch.py
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v3.0.0/launch.py
 echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
 source ~/.bashrc
 moon                    # fetches the latest release itself, then starts
@@ -148,7 +152,7 @@ moon                    # fetches the latest release itself, then starts
 (2 newest releases kept, verified on every fetch). Already have a classic
 install? `export MOON_HOME=$HOME/moon` reuses your saved key, sessions and
 logs — nothing migrates. `MOON_NO_UPDATE_CHECK=1` runs cache-only;
-`MOON_TAG=v2.6.0` pins a release; offline starts fall back to the newest
+`MOON_TAG=v3.0.0` pins a release; offline starts fall back to the newest
 cached release.
 
 ### Option B — classic install

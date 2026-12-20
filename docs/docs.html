@@ -84,20 +84,19 @@
       <article class="docs-article">
 
         <section id="whats-new" class="docs-section reveal">
-          <h2>What’s new in 2.6.0</h2>
+          <h2>What’s new in 3.0.0</h2>
           <ul>
-            <li><strong>Safer agent context.</strong> A shared agent policy applies across providers and Fusion; explicitly select <code>@AGENT.md</code> or <code>@MOON.md</code> as lower-priority project conventions for the conversation. Other project files, web content and tool output are data. Prompt injection defenses are not foolproof and the open-source prompt is not secret. See <a href="#attachments">attachments</a>.</li>
-            <li><strong>Go usage.</strong> <code>!opencode usage</code> reads plan-wide 5-hour, weekly and monthly meters and reset times. Cost estimates disclose unknown prices and possible paid Go fallback.</li>
-            <li><strong>Release and update reliability.</strong> Notes files are checked before tagging, destination symlinks are refused, and update errors distinguish checksum failures from possible partial copies.</li>
-            <li><strong>Install made clear.</strong> The home page puts the npm command first; ZIP and clone options remain available.</li>
+            <li><strong>Skills.</strong> Explicitly select reusable project or global instructions, preview them and create templates where safe directory access is supported.</li>
+            <li><strong>Diagnostics.</strong> <code>!doctor</code> checks environment and configuration read-only without displaying keys.</li>
+            <li><strong>Clearer failures.</strong> Model retries and free-model fallbacks are bounded, with actionable, sanitized messages.</li>
           </ul>
-          <p class="docs-note">Full release history — 2.5.0, 2.4.1 and earlier — lives on the <a href="versions.html">versions page</a>.</p>
+          <p class="docs-note">Full release history lives on the <a href="versions.html">versions page</a>.</p>
         </section>
 
         <section id="skills" class="docs-section reveal">
           <h2>Skills and diagnostics</h2>
           <p>Skills are instruction-only text in <code>&lt;project&gt;/.moon/skills/&lt;name&gt;/SKILL.md</code> or <code>~/.moon/skills/&lt;name&gt;/SKILL.md</code>; the project copy wins. Frontmatter requires <code>name</code> (matching the folder) and <code>description</code>; optional <code>triggers</code> suggest but never activate, and <code>mode</code> is advisory. The <code>tools</code> field is not supported yet.</p>
-          <p>Use <code>!skill list</code>, <code>!skill use &lt;name&gt;</code>, <code>!skill off</code> and <code>!skill init &lt;name&gt;</code>. Nothing is active by default. Creation is unavailable where safe directory access is unsupported, including standard Windows Python. See the <a href="https://github.com/n7xRqLm4Wk9/moon-test/blob/main/docs/SKILLS.md">format and copyable examples</a>.</p>
+          <p>Use <code>!skill list</code>, <code>!skill use &lt;name&gt;</code>, <code>!skill off</code> and <code>!skill init &lt;name&gt;</code>. Nothing is active by default. Creation is unavailable where safe directory access is unsupported, including standard Windows Python. See the <a href="https://github.com/n7xRqLm4Wk9/moon-test/blob/v3.0.0/docs/SKILLS.md">format and copyable examples</a>.</p>
           <p>Skill files never execute code. Selected text is lower-trust context, not permission to bypass guards or confirmations; prompt defenses are not a sandbox. <code>!doctor</code> reports Python, key presence, endpoint reachability, Git and config parse status without showing keys. A reachable endpoint does not verify the model or key. Free-model errors explain waits, switches and exhausted fallbacks.</p>
         </section>
 
@@ -158,7 +157,7 @@ mooncode                       # fetches the latest release itself, then starts<
           <pre class="docs-pre"><code># 1. one permanent folder — this is YOURS (key, sessions, logs)
 mkdir -p ~/moon && cd ~/moon
 # 2. grab the ~9 KB launcher (once)
-curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v2.6.0/launch.py
+curl -L -O https://raw.githubusercontent.com/n7xRqLm4Wk9/moon-test/v3.0.0/launch.py
 # 3. point the alias at it
 echo "alias moon='python3 $HOME/moon/launch.py'" >> ~/.bashrc
 source ~/.bashrc
@@ -168,8 +167,8 @@ moon</code></pre>
 
           <h3>Classic install (Termux &amp; Linux)</h3>
           <pre class="docs-pre"><code># 1. get the source (see versions.html for every release)
-curl -LO https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v2.6.0.zip
-unzip v2.6.0.zip && cd moon-test-2.6.0
+curl -LO https://github.com/n7xRqLm4Wk9/moon-test/archive/refs/tags/v3.0.0.zip
+unzip v3.0.0.zip && cd moon-test-3.0.0
 # 2. install
 ./install.sh</code></pre>
           <p>The installer will: install Python if missing → on Termux, offer shared-storage access → ask for your OpenRouter API key — type <code>opencode</code> instead to launch now and connect Go or Console later (free OpenRouter models work without payment — get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>) → add <code>moon</code> and <code>runm</code> aliases to your shell config.</p>
