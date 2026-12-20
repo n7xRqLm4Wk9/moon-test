@@ -5,7 +5,7 @@ import fnmatch
 import re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ai.native_tools import (openai_tools, parse_arguments,
                              supports_native_tools,
                              json_protocol_prompt, json_calls_from, plugin_tool_names,
@@ -103,21 +103,27 @@ class _CommandLimitReached(Exception):
 @dataclass
 class _TurnCommandBudget:
     count: int = 0
+    seen: set = field(default_factory=set)
 
-    def claim(self) -> None:
+    def claim(self, cmd: str) -> None:
+        normalized = " ".join(cmd.split())
+        if normalized in self.seen:
+            raise _CommandLimitReached(
+                "Same command repeated — stopped; nothing new was run.")
         if self.count >= MAX_COMMANDS_PER_TURN:
             raise _CommandLimitReached(
                 f"Command limit reached ({MAX_COMMANDS_PER_TURN} per turn) — stopped; nothing new was run.")
         self.count += 1
+        self.seen.add(normalized)
 
 
 _turn_command_budget = ContextVar("moon_turn_command_budget", default=None)
 
 
-def _claim_turn_command() -> None:
+def _claim_turn_command(cmd: str) -> None:
     budget = _turn_command_budget.get()
     if budget is not None:
-        budget.claim()
+        budget.claim(cmd)
 
 
 # ── Safety config ──────────────────────────────────────────────────────────────
@@ -1404,7 +1410,7 @@ class Assistant:
 
     def _tool_run(self, args: dict) -> str:
         cmd = str(args.get("cmd", "")).strip()
-        _claim_turn_command()
+        _claim_turn_command(cmd)
         safe, why = self._check_cmd(cmd)
         if not safe:
             return f"blocked command: {why}"
@@ -1795,7 +1801,7 @@ class Assistant:
     def _run_cmd_tag(self, cmd: str) -> tuple[str, str]:
         """One guarded shell command. Returns (status, ready-to-show text)."""
         cmd = (cmd or "").strip()
-        _claim_turn_command()
+        _claim_turn_command(cmd)
         safe, why = self._check_cmd(cmd)
         if not safe:
             return "blocked", (f"{RED}  ✗ blocked command: {cmd[:60]}{RST}\n"
