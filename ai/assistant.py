@@ -20,6 +20,7 @@ from ai.router import (get_active_model, get_active_label, set_model, set_defaul
                        get_active_tags, call_resilient, FreeModelsExhausted, WEB_SEARCH_TOOL,
                        register_opencode_models)
 from ai.router import call_resilient as _native_call_resilient
+from ai.assistant_doctor import doctor_report
 from ai.browser import ModelBrowser
 from ai.fusion import Fusion, FusionError
 from ai.roles import (ROLES, MODES, normalize_mode, role_label, role_addendum,
@@ -685,6 +686,8 @@ class Assistant:
         """Public entry point: surface any interrupted-turn checkpoint once,
         then guarantee it is cleared on every exit path (finally, so even
         an exception mid-turn can't leak a stale notice into the next one)."""
+        if (user_input or "").strip().lower() == "!doctor":
+            return doctor_report(get_active_model())
         pending = checkpoint.consume(self.workspace)
         if pending:
             files = pending.get("files") or []

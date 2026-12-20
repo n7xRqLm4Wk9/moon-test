@@ -34,6 +34,7 @@ def _help_groups():
             ("!help", "show this list"),
             ("@file / @folder", "attach a file or folder to this turn"),
             ("!status", "model, security, folder, cost"),
+            ("!doctor", "read-only environment and provider health check"),
             ("!tree", "list project files"),
             ("!folder [name|/]", "focus a subfolder, / = whole project"),
             ("!read <file>", "print a file"),
