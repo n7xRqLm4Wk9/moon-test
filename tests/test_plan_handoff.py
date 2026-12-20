@@ -26,7 +26,7 @@ class PlanTrailerTests(unittest.TestCase):
             h.assistant.config.agentic = False
             out = _chat(h, "make a plan for dark mode")
             self.assertIn("!go", out)
-            self.assertEqual(h.assistant._last_plan, out.split("\n\n")[0] if False else h.assistant._last_plan)
+            self.assertEqual(h.assistant._last_plan, out.split("\n\n", 1)[0])
             self.assertIn("dark-mode toggle", h.assistant._last_plan)
 
     def test_plan_turn_does_not_claim_nothing_was_saved(self):

@@ -60,13 +60,12 @@ class AttachParsingTests(unittest.TestCase):
         root_secret = os.path.join(os.path.abspath(os.sep),
                                    "moon-nonexistent-secret.txt").replace("\\", "/")
         with FakeModelHarness("ok", security_mode="medium") as h:
-            if True:
-                buf = io.StringIO()
-                with redirect_stdout(buf):
-                    h.assistant.chat("@" + root_secret + " tell me")
-                system = h.model.calls[0]["messages"][-2]["content"]
-                self.assertNotIn("USER-ATTACHED FILES", system)
-                self.assertIn("outside the working folder", buf.getvalue())
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                h.assistant.chat("@" + root_secret + " tell me")
+            system = h.model.calls[0]["messages"][-2]["content"]
+            self.assertNotIn("USER-ATTACHED FILES", system)
+            self.assertIn("outside the working folder", buf.getvalue())
 
     def test_email_addresses_do_not_attach(self):
         with FakeModelHarness("ok") as h:
