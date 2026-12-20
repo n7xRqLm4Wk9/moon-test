@@ -371,6 +371,7 @@ class Assistant:
         self._digest:  list[str] = []   # compacted older turns (see _fold_pair_into_digest)
         self._current_input: str = ""
         self._project_instruction_files: list[str] = []
+        self._active_skill = None
         self.thinking  = Thinking()
         self._indexed  = False
         self.tracker.set_model(get_active_model())
@@ -754,6 +755,10 @@ class Assistant:
                 break
 
         # ── Built-in commands ────────────────────────────────────────────────────
+        if low == "!skill" or low.startswith("!skill "):
+            from ai.assistant_skills import skill_command
+            parts = user_input.split()
+            return skill_command(self, [parts[1].lower()] + parts[2:] if len(parts) > 1 else [])
         if low == "!mode" or low.startswith("!mode "):
             parts = user_input.strip().split()
             return self._mode_cmd(parts[1:])
@@ -1038,6 +1043,10 @@ class Assistant:
         if low in GREETINGS:
             return f"{WB}  Hey. What are we building?{RST}"
 
+        if self._active_skill is None:
+            from ai.assistant_skills import skill_suggestions
+            for name in skill_suggestions(self, user_input):
+                print(f"  Suggested skill: {name} — use !skill use {name} to activate.")
         self._lazy_index()
         intent = detect_intent(user_input)
 

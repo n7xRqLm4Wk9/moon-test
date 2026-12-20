@@ -177,3 +177,47 @@ def discover_skills(project: str, home: str | None = None) -> tuple[dict[str, Sk
                 safe_name = display_text(name)[:80] or '(invalid name)'
                 diagnostics.append(f'{source} skill {safe_name}: {display_text(str(error))}')
     return result, diagnostics
+
+
+def skill_command(assistant, args: list[str]) -> str:
+    """Handle explicit skill selection. A skill never executes its body."""
+    if args == ['off']:
+        assistant._active_skill = None
+        return '  Skill off.'
+    if args == ['list']:
+        skills, diagnostics = discover_skills(assistant.workspace)
+        lines = ['  Skills:']
+        for name, skill in sorted(skills.items()):
+            active = ' (active)' if getattr(assistant, '_active_skill', None) and assistant._active_skill.name == name else ''
+            lines.append(f'  {display_text(name)} — {display_text(skill.description)}{active}')
+        if not skills:
+            lines.append('  No valid skills found.')
+        lines.extend('  ' + display_text(line) for line in diagnostics)
+        return '\n'.join(lines)
+    if len(args) == 2 and args[0] == 'use':
+        name = args[1]
+        if not _NAME.fullmatch(name):
+            return '  Invalid skill name.'
+        skills, diagnostics = discover_skills(assistant.workspace)
+        skill = skills.get(name)
+        if skill is None:
+            details = '\n'.join('  ' + display_text(line) for line in diagnostics)
+            return f'  Skill not found or invalid: {display_text(name)}.' + ('\n' + details if details else '')
+        if skill.tools is not None:
+            return '  Skill cannot be activated: tool restrictions are not available.'
+        # The preview is shown before state is changed, and contains no controls.
+        print(f'  Skill: {display_text(skill.name)} ({skill.size} bytes)')
+        print('  Preview (first five lines):')
+        for line in skill.body.splitlines()[:5]:
+            print('  ' + display_text(line))
+        assistant._active_skill = skill
+        return f'  Skill {display_text(skill.name)} active.'
+    return '  Usage: !skill list | !skill use <name> | !skill off'
+
+
+def skill_suggestions(assistant, text: str) -> list[str]:
+    """Return up to two trigger matches; this never changes active state."""
+    skills, _ = discover_skills(assistant.workspace)
+    query = text.casefold()
+    return [skill.name for skill in skills.values()
+            if any(trigger.casefold() in query for trigger in skill.triggers)][:2]
