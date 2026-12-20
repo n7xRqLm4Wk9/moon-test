@@ -1,0 +1,177 @@
+"""Discover and validate instruction-only skills; never execute skill contents."""
+from __future__ import annotations
+
+import ast
+from dataclasses import dataclass
+import os
+import re
+import stat
+import unicodedata
+
+MAX_SKILL_BYTES = 32 * 1024
+MAX_SKILL_ENTRIES = 200
+MAX_SKILL_BODY_CHARS = 6000
+_NAME = re.compile(r'^[A-Za-z0-9_-]+$')
+_TOOL = re.compile(r'^[A-Za-z0-9_-]+$')
+_ANSI = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]')
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    description: str
+    body: str
+    size: int
+    triggers: tuple[str, ...]
+    tools: tuple[str, ...] | None
+    mode: str | None
+    path: str
+    source: str
+
+
+class SkillError(ValueError):
+    """A skill is invalid or cannot be safely read."""
+
+
+def display_text(value: str) -> str:
+    """Strip terminal escape sequences and control/format characters."""
+    text = _ANSI.sub('', str(value))
+    return ''.join(ch for ch in text if not unicodedata.category(ch).startswith('C'))
+
+
+def _scalar(text: str) -> str:
+    text = text.strip()
+    if not text:
+        raise SkillError('empty frontmatter value')
+    if text[0] in "\"'":
+        try:
+            value = ast.literal_eval(text)
+        except (SyntaxError, ValueError):
+            raise SkillError('invalid quoted value') from None
+        if not isinstance(value, str):
+            raise SkillError('frontmatter value must be text')
+        return value
+    if any(c in text for c in '{}[]') or text.startswith(('#', '&', '*', '!', '|', '>')):
+        raise SkillError('unsupported frontmatter value')
+    return text
+
+
+def _frontmatter(text: str) -> tuple[dict, str]:
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != '---':
+        raise SkillError('missing frontmatter')
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), None)
+    if end is None:
+        raise SkillError('unterminated frontmatter')
+    fields = {}
+    pending = None
+    for raw in lines[1:end]:
+        line = raw.rstrip('\r\n')
+        if not line.strip():
+            continue
+        if line.startswith('  - ') and pending in ('tools', 'triggers'):
+            fields[pending].append(_scalar(line[4:]))
+            continue
+        pending = None
+        match = re.fullmatch(r'(name|description|triggers|tools|mode):(?:\s*(.*))?', line)
+        if not match:
+            raise SkillError('invalid frontmatter')
+        key, value = match.group(1), (match.group(2) or '').strip()
+        if key in fields:
+            raise SkillError('duplicate frontmatter field')
+        if key in ('tools', 'triggers'):
+            if not value:
+                fields[key] = []
+                pending = key
+            elif value.startswith('[') and value.endswith(']'):
+                inner = value[1:-1].strip()
+                fields[key] = [_scalar(item) for item in inner.split(',')] if inner else []
+            else:
+                raise SkillError('list field must be a list')
+        else:
+            fields[key] = _scalar(value)
+    return fields, ''.join(lines[end + 1:])
+
+
+def _read_skill(root: str, name: str, source: str) -> Skill:
+    if not _NAME.fullmatch(name):
+        raise SkillError('invalid folder name')
+    directory = os.path.join(root, name)
+    path = os.path.join(directory, 'SKILL.md')
+    if os.path.islink(directory) or os.path.islink(path):
+        raise SkillError('symlinks are not allowed')
+    if not os.path.isdir(directory):
+        raise SkillError('not a skill directory')
+    try:
+        if os.path.commonpath((os.path.realpath(root), os.path.realpath(path))) != os.path.realpath(root):
+            raise SkillError('path leaves skills folder')
+        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise SkillError('not a regular file')
+            data = stream.read(MAX_SKILL_BYTES + 1)
+        if os.path.islink(directory) or os.path.islink(path):
+            raise SkillError('symlinks are not allowed')
+    except SkillError:
+        raise
+    except (OSError, ValueError):
+        raise SkillError('cannot safely read SKILL.md') from None
+    if len(data) > MAX_SKILL_BYTES:
+        raise SkillError('SKILL.md exceeds 32 KiB')
+    try:
+        content = data.decode('utf-8')
+    except UnicodeDecodeError:
+        raise SkillError('SKILL.md must be UTF-8') from None
+    fields, body = _frontmatter(content)
+    if fields.get('name') != name:
+        raise SkillError('name must match folder name')
+    description = fields.get('description', '')
+    if not description.strip() or len(description) > 300:
+        raise SkillError('description must contain 1–300 characters')
+    triggers = fields.get('triggers', [])
+    if len(triggers) > 16 or any(not item.strip() or len(item) > 80 for item in triggers):
+        raise SkillError('invalid triggers')
+    tools = fields.get('tools')
+    if tools is not None and (len(tools) > 64 or any(not _TOOL.fullmatch(item) for item in tools)):
+        raise SkillError('invalid tools list')
+    mode = fields.get('mode')
+    if mode is not None and mode not in ('auto', 'chat', 'plan', 'build', 'review'):
+        raise SkillError('invalid mode')
+    if not body.strip():
+        raise SkillError('skill body is empty')
+    return Skill(name, description, body, len(data), tuple(triggers),
+                 None if tools is None else tuple(tools), mode, path, source)
+
+
+def discover_skills(project: str, home: str | None = None) -> tuple[dict[str, Skill], list[str]]:
+    """Return valid skills and safe diagnostics; project names shadow global names."""
+    home = os.path.expanduser('~') if home is None else home
+    roots = [(os.path.join(project, '.moon', 'skills'), 'project'),
+             (os.path.join(home, '.moon', 'skills'), 'global')]
+    result, diagnostics, seen = {}, [], set()
+    for root, source in roots:
+        moon = os.path.dirname(root)
+        if os.path.islink(moon) or os.path.islink(root):
+            diagnostics.append(f'{source} skills: symlinks are not allowed')
+            continue
+        try:
+            with os.scandir(root) as entries:
+                names = sorted(entry.name for entry in entries if not entry.name.startswith('.'))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            diagnostics.append(f'{source} skills: cannot read skills folder')
+            continue
+        if len(names) > MAX_SKILL_ENTRIES:
+            diagnostics.append(f'{source} skills: entries limited to {MAX_SKILL_ENTRIES}')
+        for name in names[:MAX_SKILL_ENTRIES]:
+            if name in seen:
+                continue
+            seen.add(name)
+            try:
+                result[name] = _read_skill(root, name, source)
+            except SkillError as error:
+                safe_name = display_text(name)[:80] or '(invalid name)'
+                diagnostics.append(f'{source} skill {safe_name}: {display_text(str(error))}')
+    return result, diagnostics
