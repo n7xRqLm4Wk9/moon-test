@@ -4,6 +4,7 @@ import math
 import fnmatch
 import re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from dataclasses import dataclass
 from ai.native_tools import (openai_tools, parse_arguments,
                              supports_native_tools,
@@ -59,6 +60,7 @@ W    = "\033[37m"
 
 MAX_HISTORY   = 16
 MAX_FIX_LOOPS = 3
+MAX_COMMANDS_PER_TURN = 12
 from ai.assistant_attachments import (SKIP_DIRS, _ATTACH_TOKEN, ATTACH_RE, ATTACH_TRAILING,
     ATTACH_FILE_CAP, ATTACH_DIR_INLINE_CAP, ATTACH_DIR_MAX_FILES, ATTACH_DIR_TOTAL_CAP,
     ATTACH_TOTAL_CAP, ATTACH_DIR_MAX_ENTRIES, ATTACH_BINARY_EXT)
@@ -92,6 +94,30 @@ from ai.assistant_ui import (Thinking, tool_line, agent_header, status, clean_ma
 
 
 
+
+
+class _CommandLimitReached(Exception):
+    """A model turn has exhausted its command budget."""
+
+
+@dataclass
+class _TurnCommandBudget:
+    count: int = 0
+
+    def claim(self) -> None:
+        if self.count >= MAX_COMMANDS_PER_TURN:
+            raise _CommandLimitReached(
+                f"Command limit reached ({MAX_COMMANDS_PER_TURN} per turn) — stopped; nothing new was run.")
+        self.count += 1
+
+
+_turn_command_budget = ContextVar("moon_turn_command_budget", default=None)
+
+
+def _claim_turn_command() -> None:
+    budget = _turn_command_budget.get()
+    if budget is not None:
+        budget.claim()
 
 
 # ── Safety config ──────────────────────────────────────────────────────────────
@@ -683,6 +709,16 @@ class Assistant:
 
     # ── Main entry ───────────────────────────────────────────────────────────────
     def chat(self, user_input: str) -> str:
+        """Run one user turn with an isolated command budget."""
+        token = _turn_command_budget.set(_TurnCommandBudget())
+        try:
+            return self._chat_with_turn(user_input)
+        except _CommandLimitReached as error:
+            return str(error)
+        finally:
+            _turn_command_budget.reset(token)
+
+    def _chat_with_turn(self, user_input: str) -> str:
         """Public entry point: surface any interrupted-turn checkpoint once,
         then guarantee it is cleared on every exit path (finally, so even
         an exception mid-turn can't leak a stale notice into the next one)."""
@@ -1368,6 +1404,7 @@ class Assistant:
 
     def _tool_run(self, args: dict) -> str:
         cmd = str(args.get("cmd", "")).strip()
+        _claim_turn_command()
         safe, why = self._check_cmd(cmd)
         if not safe:
             return f"blocked command: {why}"
@@ -1623,6 +1660,8 @@ class Assistant:
             if name == "delegate":
                 return self._delegate(str(args.get("task", "")), args.get("files"),
                                       str(args.get("role", "")))
+        except _CommandLimitReached:
+            raise
         except Exception as e:
             return f"tool failed: {type(e).__name__}: {e}"
         if name in plugin_tool_names():
@@ -1756,6 +1795,7 @@ class Assistant:
     def _run_cmd_tag(self, cmd: str) -> tuple[str, str]:
         """One guarded shell command. Returns (status, ready-to-show text)."""
         cmd = (cmd or "").strip()
+        _claim_turn_command()
         safe, why = self._check_cmd(cmd)
         if not safe:
             return "blocked", (f"{RED}  ✗ blocked command: {cmd[:60]}{RST}\n"
