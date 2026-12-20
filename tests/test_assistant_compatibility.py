@@ -30,3 +30,19 @@ class TestAssistantCompatibility(unittest.TestCase):
         if importlib.util.find_spec(module_name) is None:
             self.skipTest('destination module not created yet')
         self.assertIs(old_class, getattr(importlib.import_module(module_name), class_name))
+
+    def test_undo_uses_patched_assistant_shutil(self):
+        import os
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        import ai.assistant as assistant_module
+        with tempfile.TemporaryDirectory() as root:
+            source = os.path.join(root, 'source')
+            with open(source, 'w') as stream:
+                stream.write('original')
+            copy = Mock()
+            with patch.object(UndoManager, 'ROOT', root), \
+                 patch.object(assistant_module, 'shutil', SimpleNamespace(copy2=copy)):
+                UndoManager(root).backup(source)
+            copy.assert_called_once()
