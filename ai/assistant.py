@@ -5,7 +5,7 @@ import fnmatch
 import re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ai.native_tools import (openai_tools, parse_arguments,
                              supports_native_tools,
                              json_protocol_prompt, json_calls_from, plugin_tool_names,
@@ -103,6 +103,7 @@ class _CommandLimitReached(Exception):
 @dataclass
 class _TurnCommandBudget:
     count: int = 0
+    ran: set = field(default_factory=set)
 
     def claim(self) -> None:
         if self.count >= MAX_COMMANDS_PER_TURN:
@@ -118,6 +119,22 @@ def _claim_turn_command() -> None:
     budget = _turn_command_budget.get()
     if budget is not None:
         budget.claim()
+
+
+def _command_already_ran(cmd: str) -> bool:
+    budget = _turn_command_budget.get()
+    return budget is not None and " ".join(cmd.split()) in budget.ran
+
+
+def _record_command_run(cmd: str) -> None:
+    budget = _turn_command_budget.get()
+    if budget is not None:
+        budget.ran.add(" ".join(cmd.split()))
+
+
+_REPEAT_COMMAND_RESULT = (
+    "This exact command already ran this turn and was not run again; "
+    "do something different or finish.")
 
 
 def _has_background_job(cmd: str) -> bool:
@@ -1441,6 +1458,8 @@ class Assistant:
         safe, why = self._remote_cmd_allowed(cmd)
         if not safe:
             return f"blocked remote command: {why}"
+        if _command_already_ran(cmd):
+            return _REPEAT_COMMAND_RESULT
         if self.config.autorun and self.security_mode != "high":
             result = self._shell(cmd)
             self._note_checkpoint(commands=[cmd])
@@ -1449,6 +1468,7 @@ class Assistant:
             self._note_checkpoint(commands=[cmd])
         else:
             return "skipped: command declined"
+        _record_command_run(cmd)
         self._log_change("command", cmd[:160], result[:300])
         return result
 
@@ -1835,15 +1855,19 @@ class Assistant:
             self._log_change("command", f"blocked remotely: {cmd[:140]}")
             return "blocked", (f"{RED}  ✗ blocked remote command: {cmd[:60]}{RST}\n"
                                f"{DIM}    {why}{RST}")
+        if _command_already_ran(cmd):
+            return "skipped", _REPEAT_COMMAND_RESULT
         tool_line("", "Bash", cmd, running=False)
         if self.config.autorun and self.security_mode != "high":
             result = self._shell(cmd)
             self._note_checkpoint(commands=[cmd])
+            _record_command_run(cmd)
             self._log_change("command", cmd[:160], result[:300])
             return "ok", result
         if confirm_cmd(cmd):
             result = self._shell(cmd)
             self._note_checkpoint(commands=[cmd])
+            _record_command_run(cmd)
             self._log_change("command", cmd[:160], result[:300])
             return "ok", result
         self._log_change("command", f"declined: {cmd[:140]}")
