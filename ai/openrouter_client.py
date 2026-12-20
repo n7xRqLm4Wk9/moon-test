@@ -188,9 +188,9 @@ def search_models(query: str = "", sort: str = "", free_only: bool = False,
         with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"OpenRouter model search failed: HTTP {e.code}") from e
-    except urllib.error.URLError as e:
-        raise ConnectionError(f"Network error searching models: {e.reason}") from e
+        raise RuntimeError(f"OpenRouter model search failed: HTTP {e.code}") from None
+    except urllib.error.URLError:
+        raise ConnectionError("Network error searching models — check your connection and try again.") from None
 
     results = []
     for m in data.get("data", []):
@@ -262,9 +262,9 @@ def fetch_full_catalog() -> list[dict]:
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"OpenRouter catalog fetch failed: HTTP {e.code}") from e
-    except urllib.error.URLError as e:
-        raise ConnectionError(f"Network error fetching catalog: {e.reason}") from e
+        raise RuntimeError(f"OpenRouter catalog fetch failed: HTTP {e.code}") from None
+    except urllib.error.URLError:
+        raise ConnectionError("Network error fetching catalog — check your connection and try again.") from None
 
     results = []
     for m in data.get("data", []):
@@ -327,10 +327,10 @@ def test_connection() -> tuple[bool, str]:
         if e.code in (401, 403):
             return False, f"auth failed (HTTP {e.code}) — invalid API key"
         return False, f"HTTP {e.code}"
-    except urllib.error.URLError as e:
-        return False, f"network error: {e.reason}"
-    except Exception as e:
-        return False, str(e)
+    except urllib.error.URLError:
+        return False, "network error — check your connection and try again"
+    except Exception:
+        return False, "connection test failed — try again or check the API key"
 
 
 def apply_prompt_caching(body: dict, provider: str, model: str) -> None:
@@ -664,13 +664,11 @@ def call_openrouter(messages: list, model: str,
                     reason = ("\nOpenCode free-tier chat models are reserved for the OpenCode client. "
                               "Use a paid model, an OpenCode Go model included in your plan, "
                               "or run the opencode CLI for the free models.")
-                    safe_model = opencode_client.clean_text(model, 128)
-                    raise PermissionError(f"OpenCode refused '{safe_model}' (HTTP 403).{reason}")
+                    raise PermissionError(f"OpenCode refused the model (HTTP 403).{reason}") from None
                 raise PermissionError(f"OpenCode auth failed (HTTP {e.code}) — check the API key.") from None
             if e.code in (401, 403):
                 raise PermissionError(f"Auth failed for '{provider}' — check the API key.") from None
             if provider == "opencode" and e.code == 404:
-                safe_model = opencode_client.clean_text(model, 128)
                 raise ModelUnavailableError("Model unavailable (HTTP 404) — giving up.") from None
             if e.code == 404 or (e.code in (400, 502, 503) and model.endswith(":free")):
                 raise ModelUnavailableError(
@@ -681,10 +679,9 @@ def call_openrouter(messages: list, model: str,
         except urllib.error.URLError as e:
             if provider == "ollama":
                 raise ConnectionError(
-                    f"cannot reach the local model server — is it running?\n"
-                    f"  tried: {url}\n"
-                    f"  ollama serve  (or set MOON_OLLAMA_URL, e.g. http://192.168.1.10:11434)"
-                ) from e
+                    "cannot reach the local model server — try ollama serve "
+                    "or check MOON_OLLAMA_URL."
+                ) from None
             if attempt < retries:
                 print("  Network error — waiting 1.5s before retrying.")
                 time.sleep(1.5)
