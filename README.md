@@ -99,6 +99,8 @@ inside the active working folder.
   of OpenRouter credit per search; off by default, see below)
 - **Custom instructions** — drop project-specific standing preferences in
   `MOON.md` or `AGENT.md`, selected with `@MOON.md` or `@AGENT.md`
+- **Skills** — explicitly select reusable, lower-trust project instructions;
+  see [Skills](docs/SKILLS.md) and the ready-to-copy examples
 - **Security modes** — `low` (broad filesystem access), `medium` (sandboxed
   to a dedicated project folder), `high` (sandboxed + every command needs
   manual approval)
@@ -180,7 +182,13 @@ moon
 
 If anything looks off, `moon doctor` checks your provider configuration
 (OpenRouter or OpenCode), connection, and that all core files are present,
-and tells you what to fix.
+and tells you what to fix. Inside a session, `!doctor` is a separate read-only check: it shows Python,
+active-provider key presence, an unauthenticated endpoint reachability probe,
+Git availability and config parse status. Reachability does not verify model
+availability or credentials, and no key is displayed.
+
+For free-model failures, Moon reports when it waits, switches models or gives
+up, with suggestions when the bounded fallback attempts are exhausted.
 
 ### Moved or re-installing?
 
@@ -226,6 +234,17 @@ Prefix any project path with `@` and Moon reads it as part of the turn:
   real path stays plain text, email addresses don't attach, and `!help`
   lists @ under START HERE.
 
+### Skills
+
+Skills live in `<project>/.moon/skills/<name>/SKILL.md` or
+`~/.moon/skills/<name>/SKILL.md`; project skills take precedence. List,
+preview/select, turn off or scaffold one with `!skill list`, `!skill use
+<name>`, `!skill off` and `!skill init <name>`. Nothing activates automatically.
+`!skill init` is unavailable on platforms without safe directory access,
+including standard Windows Python. See the [format and examples](docs/SKILLS.md).
+Skills are instructions only, supplied as lower-trust context, and the skill
+file never runs code. `mode` is advisory; the `tools` field is unsupported.
+
 ### Commands
 
 | Command | Description |
@@ -234,6 +253,8 @@ Prefix any project path with `@` and Moon reads it as part of the turn:
 | `!model local` | Discover Ollama models and register them as `l1…lN` (no key, $0) |
 | `!default <n>` | Set and save a default model |
 | `!status` | Model, security mode, branch, file count, cost |
+| `!doctor` | Read-only Python, provider key presence, endpoint, Git and config checks |
+| `!skill list` / `!skill use <name>` / `!skill off` / `!skill init <name>` | Manage explicitly selected instruction-only skills |
 | `!cost` | Token/cost summary for this session |
 | `!cost limit [usd\|off]` | Soft per-session spend limit — warns once past it, never blocks |
 | `!git` | Branch, status, diff, recent commits |

@@ -66,6 +66,7 @@
         <a href="#whats-new">What’s new</a>
         <a href="#modes">Agent modes (!mode)</a>
         <a href="#attachments">Attachments (@)</a>
+        <a href="#skills">Skills and diagnostics</a>
         <a href="#install">Install &amp; platforms</a>
         <a href="#security">Security modes</a>
         <a href="#local-models">Local models (Ollama)</a>
@@ -91,6 +92,13 @@
             <li><strong>Install made clear.</strong> The home page puts the npm command first; ZIP and clone options remain available.</li>
           </ul>
           <p class="docs-note">Full release history — 2.5.0, 2.4.1 and earlier — lives on the <a href="versions.html">versions page</a>.</p>
+        </section>
+
+        <section id="skills" class="docs-section reveal">
+          <h2>Skills and diagnostics</h2>
+          <p>Skills are instruction-only text in <code>&lt;project&gt;/.moon/skills/&lt;name&gt;/SKILL.md</code> or <code>~/.moon/skills/&lt;name&gt;/SKILL.md</code>; the project copy wins. Frontmatter requires <code>name</code> (matching the folder) and <code>description</code>; optional <code>triggers</code> suggest but never activate, and <code>mode</code> is advisory. The <code>tools</code> field is not supported yet.</p>
+          <p>Use <code>!skill list</code>, <code>!skill use &lt;name&gt;</code>, <code>!skill off</code> and <code>!skill init &lt;name&gt;</code>. Nothing is active by default. Creation is unavailable where safe directory access is unsupported, including standard Windows Python. See the <a href="https://github.com/n7xRqLm4Wk9/moon-test/blob/main/docs/SKILLS.md">format and copyable examples</a>.</p>
+          <p>Skill files never execute code. Selected text is lower-trust context, not permission to bypass guards or confirmations; prompt defenses are not a sandbox. <code>!doctor</code> reports Python, key presence, endpoint reachability, Git and config parse status without showing keys. A reachable endpoint does not verify the model or key. Free-model errors explain waits, switches and exhausted fallbacks.</p>
         </section>
 
         <section id="modes" class="docs-section reveal">
