@@ -25,3 +25,5 @@ config/connectors.env
 # Moon OpenCode credentials
 config/opencode.env
 config/.opencode.env.*
+
+config/update_check.json
