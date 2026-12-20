@@ -98,9 +98,6 @@ URL_RE = re.compile(r'https?://[^\s<>"\')\]]+')
 GITHUB_BLOB_RE = re.compile(
     r'^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$'
 )
-GITHUB_TREE_RE = re.compile(
-    r'^https?://github\.com/([^/]+)/([^/]+)(?:/tree/([^/]+))?/?$'
-)
 
 
 def to_raw_url(url: str) -> str:

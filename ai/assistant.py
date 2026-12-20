@@ -83,7 +83,6 @@ ATTACH_BINARY_EXT = frozenset({
 MAX_ITERATIONS = 6   # agentic loop max iterations — was 3; that cut off
                       # multi-step jobs (e.g. a build needing two rounds
                       # of fixes plus a re-run) before they finished
-CHUNK_TOKENS  = 6000
 # Full file bodies in a model reply used to be replayed on every subsequent
 # turn as part of history. Keep the summary, drop the bytes.
 HISTORY_CHAR_BUDGET = 24000
