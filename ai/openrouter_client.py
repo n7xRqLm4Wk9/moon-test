@@ -64,6 +64,20 @@ class ModelUnavailableError(RuntimeError):
     which we don't want to silently paper over for paid/direct-API calls."""
     pass
 
+class RateLimitError(RuntimeError):
+    """A provider exhausted the bounded rate-limit retry budget."""
+
+
+class ModelResponseError(RuntimeError):
+    """The provider response could not be parsed."""
+
+
+class ModelRequestError(RuntimeError):
+    """The provider returned an unsuccessful response."""
+
+
+MAX_REQUEST_ATTEMPTS = 3
+
 # ── Endpoints ───────────────────────────────────────────────────────────────────
 ENDPOINTS = {
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
@@ -555,6 +569,7 @@ def call_openrouter(messages: list, model: str,
         headers["anthropic-version"]  = "2023-06-01"
         del headers["Authorization"]
 
+    retries = max(1, min(MAX_REQUEST_ATTEMPTS, int(retries)))
     for attempt in range(1, retries + 1):
         meta: dict = {}
         try:
@@ -619,23 +634,26 @@ def call_openrouter(messages: list, model: str,
         except TimeoutError:
             # socket.timeout is an alias of TimeoutError, NOT a URLError.
             if attempt < retries:
+                print("  Model timed out — waiting 1.5s before retrying.")
                 time.sleep(1.5)
                 continue
             raise ConnectionError(
-                f"Timed out after {timeout}s — raise MOON_TIMEOUT for slow models"
-            )
+                f"Timed out after {timeout}s — giving up; try again or pick another model"
+            ) from None
 
         except urllib.error.HTTPError as e:
             resp_body = e.read().decode("utf-8", errors="replace")
             if provider == "opencode":
                 resp_body = opencode_client.clean_text(resp_body, 500)
             if e.code == 429:
-                wait = 2 ** attempt
-                print(f"  [rate limit] waiting {wait}s...")
-                time.sleep(wait)
-                continue
+                if attempt < retries:
+                    wait = 2 ** attempt
+                    print(f"  Model rate-limited — waiting {wait}s before retrying.")
+                    time.sleep(wait)
+                    continue
+                raise RateLimitError("Model rate-limited — retry limit reached; giving up.") from None
             if native and e.code == 400 and "tool" in resp_body.lower():
-                raise ToolsUnsupported(f"{provider} rejected tools: {resp_body[:200]}")
+                raise ToolsUnsupported(f"{provider} rejected tools (HTTP 400)") from None
             if provider == "opencode" and e.code in (401, 403):
                 reason = ""
                 lower = resp_body.lower()
@@ -648,21 +666,17 @@ def call_openrouter(messages: list, model: str,
                               "or run the opencode CLI for the free models.")
                     safe_model = opencode_client.clean_text(model, 128)
                     raise PermissionError(f"OpenCode refused '{safe_model}' (HTTP 403).{reason}")
-                safe_body = opencode_client.clean_text(resp_body, 300)
-                raise PermissionError(f"OpenCode auth failed (HTTP {e.code}).\n{safe_body}")
+                raise PermissionError(f"OpenCode auth failed (HTTP {e.code}) — check the API key.") from None
             if e.code in (401, 403):
-                raise PermissionError(f"Auth failed for '{provider}'.\n{resp_body}")
+                raise PermissionError(f"Auth failed for '{provider}' — check the API key.") from None
             if provider == "opencode" and e.code == 404:
                 safe_model = opencode_client.clean_text(model, 128)
-                safe_body = opencode_client.clean_text(resp_body, 200)
-                raise ModelUnavailableError(
-                    f"'{safe_model}' unavailable (HTTP 404): {safe_body}"
-                )
+                raise ModelUnavailableError("Model unavailable (HTTP 404) — giving up.") from None
             if e.code == 404 or (e.code in (400, 502, 503) and model.endswith(":free")):
                 raise ModelUnavailableError(
-                    f"'{model}' unavailable (HTTP {e.code}): {resp_body[:200]}"
-                )
-            raise RuntimeError(f"HTTP {e.code}: {resp_body}")
+                    f"Model unavailable (HTTP {e.code}) — giving up."
+                ) from None
+            raise ModelRequestError(f"Model request failed (HTTP {e.code}) — giving up.") from None
 
         except urllib.error.URLError as e:
             if provider == "ollama":
@@ -672,8 +686,11 @@ def call_openrouter(messages: list, model: str,
                     f"  ollama serve  (or set MOON_OLLAMA_URL, e.g. http://192.168.1.10:11434)"
                 ) from e
             if attempt < retries:
+                print("  Network error — waiting 1.5s before retrying.")
                 time.sleep(1.5)
                 continue
-            raise ConnectionError(f"Network error: {e.reason}")
+            raise ConnectionError("Network error — giving up; check your connection and try again.") from None
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError):
+            raise ModelResponseError("Model returned an unparseable response — giving up.") from None
 
-    raise RuntimeError("Max retries exceeded.")
+    raise RuntimeError("Retry limit reached — giving up.")
