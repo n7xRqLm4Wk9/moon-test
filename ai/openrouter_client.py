@@ -471,7 +471,7 @@ def call_openrouter(messages: list, model: str,
     provider = detect_provider(model)
     if provider == "ollama":
         # resolved at call time so MOON_OLLAMA_URL is honored per session
-        from ai.local_models import local_chat_url, local_base
+        from ai.local_models import local_chat_url
         url = local_chat_url()
     elif provider == "opencode":
         # resolved at call time so !opencode use / reconnects are honored

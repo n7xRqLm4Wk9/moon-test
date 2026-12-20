@@ -9,13 +9,11 @@ No network: every HTTP call is mocked. The contract that matters:
 """
 from __future__ import annotations
 
-import io
 import json
 import os
 import sys
 import unittest
 import urllib.error
-from contextlib import redirect_stdout
 from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -153,7 +151,6 @@ if __name__ == "__main__":
 
 class CommandTests(unittest.TestCase):
     def test_model_local_lists_and_registers(self):
-        import types
         import ai.assistant as assistant_module
         stub = assistant_module.Assistant.__new__(assistant_module.Assistant)
         fake = [{"name": "llama3.2:latest", "size": 2_000_000_000,

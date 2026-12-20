@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 from __future__ import annotations  # keep PEP 604/585 annotations 3.8-safe
-import sys, os, argparse, tempfile
+import sys, os, argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config.settings import WORKSPACE_DIR, load_security_mode, _find_or_create_sandbox, storage_reachable, APP_VERSION
 from ai.assistant import Assistant
-from ai.router import get_active_label, get_active_model
+from ai.router import get_active_model
 from ai.roles import normalize_mode, role_label
 from ai.openrouter_client import test_connection, _load_env_file, ModelUnavailableError
 from core.session_store import SessionStore

@@ -1,6 +1,5 @@
 """Guard the advertised Python 3.8+ support."""
 import ast
-import os
 import pathlib
 import sys
 import unittest

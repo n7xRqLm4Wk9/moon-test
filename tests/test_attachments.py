@@ -9,14 +9,11 @@ from __future__ import annotations
 import io
 import os
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
-from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import ai.assistant as assistant_module  # noqa: E402
 from tests.fake_model import FakeModelHarness  # noqa: E402
 
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import ai.assistant as assistant_module

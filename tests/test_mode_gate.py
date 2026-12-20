@@ -25,7 +25,6 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import ai.fusion as fusion_module
-from ai.native_tools import TOOL_SPECS
 from tests.fake_model import FakeModelHarness
 
 READ_ONLY_ROLES = ("chat", "plan", "review")

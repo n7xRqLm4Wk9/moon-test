@@ -1,7 +1,6 @@
 """tools/check_models.py — router inventory must match OpenRouter."""
 import io
 import json
-import os
 import sys
 import unittest
 from contextlib import redirect_stdout

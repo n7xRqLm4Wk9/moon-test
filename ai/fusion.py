@@ -35,7 +35,7 @@ from core.sanitize import sanitize_file_content, untrusted_block, cap_output
 from core.consistency import check_files, splice_writes
 from core.verify import check_syntax
 from core.reply_parser import parse_writes
-from ai.roles import ROLES, role_addendum
+from ai.roles import role_addendum
 
 # Ordered fallback chain of free, agentic-coding-capable models for the
 # PLANNER role specifically — planning benefits from a model that's

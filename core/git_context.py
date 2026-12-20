@@ -3,7 +3,7 @@ Git context — injects git awareness into AI prompts.
 Zero API tokens wasted: all local subprocess calls.
 """
 from __future__ import annotations
-import os, subprocess
+import subprocess
 
 def _run(args, cwd: str) -> str:
     # No shell: "2>/dev/null" is not valid cmd.exe syntax and unquoted

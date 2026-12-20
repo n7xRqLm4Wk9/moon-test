@@ -13,7 +13,6 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import ai.fusion as fusion_module  # noqa: E402
-import ai.assistant as assistant_module  # noqa: E402
 from tests.fake_model import FakeModelHarness  # noqa: E402
 
 

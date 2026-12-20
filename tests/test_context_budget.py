@@ -129,7 +129,6 @@ class BM25SliceTests(unittest.TestCase):
         self.assertIn("renderDashboardStats", out)
 
     def test_output_is_bounded_to_window(self):
-        import re as _re
         content = "\n".join(
             ["alpha target_term line" if i == 100 else f"plain_{i} = {i}"
              for i in range(300)])

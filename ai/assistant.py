@@ -13,11 +13,11 @@ from ai.native_tools import (openai_tools, parse_arguments,
                              protocol_cache_path,
                              connector_tool_names)
 from ai.openrouter_client import (call_openrouter, clear_reply_meta, reply_meta,  # noqa: F401
-                                  search_models, test_connection, detect_provider,
-                                  NativeResult, StreamInterrupted, ToolsUnsupported)
+                                  search_models, detect_provider,
+                                  StreamInterrupted, ToolsUnsupported)
 from ai.router import (get_active_model, get_active_label, set_model, set_default_model,
-                       show_model_menu, register_search_results, format_search_results, MODELS,
-                       get_model_tags, get_active_tags, find_free_models, call_resilient, WEB_SEARCH_TOOL,
+                       register_search_results, format_search_results, MODELS,
+                       get_active_tags, call_resilient, WEB_SEARCH_TOOL,
                        register_opencode_models)
 from ai.browser import ModelBrowser
 from ai.fusion import Fusion, FusionError

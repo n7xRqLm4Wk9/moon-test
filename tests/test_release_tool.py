@@ -3,8 +3,6 @@ references; prose is never rewritten; execution is gated."""
 from __future__ import annotations
 
 import importlib.util
-import os
-import sys
 import unittest
 from pathlib import Path
 

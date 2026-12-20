@@ -22,7 +22,7 @@ password, not a formality:
     see docs/REMOTE.md
 """
 from __future__ import annotations
-import os, sys, json, re, secrets, hashlib, hmac, time, threading
+import os, sys, json, re, secrets, hmac, time, threading
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 

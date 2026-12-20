@@ -101,7 +101,7 @@ class ContextModeTests(unittest.TestCase):
             self.assertEqual(h.assistant.config.context_mode, "full")
 
     def test_help_lists_context_command(self):
-        from ai.assistant import HELP_ESSENTIALS, _help_groups, _known_commands
+        from ai.assistant import _help_groups, _known_commands
         rows = [(c, d) for _g, items in _help_groups() for c, d in items]
         self.assertIn("!context lazy|full", [c for c, _ in rows])
         self.assertIn("context", [c.lstrip("!") for c in _known_commands()])

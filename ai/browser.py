@@ -10,7 +10,6 @@ SessionStore with a 1-hour TTL so repeated !model invocations don't
 hit the API every time.
 """
 from __future__ import annotations
-import json
 import time
 from typing import Optional
 

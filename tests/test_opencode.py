@@ -16,7 +16,6 @@ import sys
 import tempfile
 import unittest
 import urllib.error
-from contextlib import redirect_stdout
 from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

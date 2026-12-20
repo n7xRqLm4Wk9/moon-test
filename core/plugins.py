@@ -27,14 +27,13 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 import urllib.request
 import zipfile
 from io import BytesIO
 
 from core.updater import (_allowed_host, _GitHubOnlyRedirectHandler,
-                          _is_symlink, _safe_extract)
+                          _safe_extract)
 
 PLUGIN_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 TOOL_RE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
