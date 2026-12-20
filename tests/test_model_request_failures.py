@@ -123,3 +123,19 @@ class FreeFallbackTests(unittest.TestCase):
                     with self.assertRaises(type(error)):
                         self.router.call_resilient([], 'test/model0:free')
                 self.assertEqual(len(fake.fake.calls), 1)
+
+    def test_candidate_exhaustion_advice_reaches_cli(self):
+        import main
+        fake = FakeFailureModel(client.ModelRequestError('secret'),
+                                client.ModelUnavailableError('secret'))
+        with patch.object(self.router, 'MODELS', self.models), \
+             patch.object(self.router, 'find_free_models', return_value=self.candidates[:2]), \
+             patch.object(client, 'call_openrouter', fake), redirect_stdout(io.StringIO()):
+            with self.assertRaises(self.router.FreeModelsExhausted) as exc:
+                self.router.call_resilient([], 'test/model0:free')
+        message = main.explain_error(exc.exception)
+        self.assertIn('all free-model fallbacks failed', message)
+        self.assertIn('try again later', message)
+        self.assertIn('!model', message)
+        self.assertIn('API key', message)
+        self.assertNotIn('secret', message)
