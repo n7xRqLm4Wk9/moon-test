@@ -29,6 +29,12 @@ def fake_zip(tag, with_main=True, top="moon-test-9.9.9"):
     return buf.getvalue()
 
 
+class LauncherPackageConsistency(unittest.TestCase):
+    def test_npm_launcher_matches_root_byte_for_byte(self):
+        self.assertEqual((REPO_ROOT / "launch.py").read_bytes(),
+                         (REPO_ROOT / "pkg" / "npm" / "launch.py").read_bytes())
+
+
 class TagValidation(unittest.TestCase):
     def test_accepts_release_tags(self):
         self.assertTrue(launch.valid_tag("v2.2.0"))
