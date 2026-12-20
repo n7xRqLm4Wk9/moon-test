@@ -247,11 +247,15 @@ def json_calls_from(text: str) -> list:
         return calls
     # bare JSON objects (first line may be prose around them)
     decoder = json.JSONDecoder()
+    consumed = 0
     for m in re.finditer(r'\{\s*"tool', text):
+        if m.start() < consumed:
+            continue  # nested objects were already included in the wrapper
         try:
-            obj, _end = decoder.raw_decode(text[m.start():])
+            obj, end = decoder.raw_decode(text[m.start():])
         except (ValueError, RecursionError):
             continue
+        consumed = m.start() + end
         calls.extend(_normalize_json_calls(obj))
     return calls
 
