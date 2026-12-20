@@ -46,3 +46,22 @@ class TestAssistantCompatibility(unittest.TestCase):
                  patch.object(assistant_module, 'shutil', SimpleNamespace(copy2=copy)):
                 UndoManager(root).backup(source)
             copy.assert_called_once()
+
+    def test_project_edit_commands_use_patched_assistant_subprocess(self):
+        import os
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        import ai.assistant as assistant_module
+        with tempfile.TemporaryDirectory() as root:
+            assistant = Assistant.__new__(Assistant)
+            assistant.workspace = root
+            assistant._validated_path = lambda path, **kwargs: (True, path)
+            run = Mock()
+            with patch.object(assistant_module, 'subprocess', SimpleNamespace(run=run)), \
+                 patch.dict(os.environ, {'EDITOR': 'test-editor'}):
+                assistant._instructions_cmd(['edit'])
+                assistant._memory_cmd(['edit'])
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args_list[0].args[0], ['test-editor', assistant.moon_md_path])
+            self.assertEqual(run.call_args_list[1].args[0], ['test-editor', assistant.memory_path()])
