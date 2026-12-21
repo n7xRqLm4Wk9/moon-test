@@ -2,7 +2,8 @@
 
 Skills are text-only project instructions. Put each `SKILL.md` in
 `<project>/.moon/skills/<name>/` or `~/.moon/skills/<name>/`. A project
-skill takes precedence over a global skill of the same name.
+skill shadows a global skill of the same name, even when the project copy
+is invalid.
 
 ```markdown
 ---
@@ -15,11 +16,14 @@ Prefer semantic HTML and keyboard-accessible interactions.
 ```
 
 `name` and `description` are required; the name must match the folder and
-contain only letters, digits, `-` or `_`. `triggers` and `mode` are optional.
-Triggers only suggest a skill, never activate it. `mode` is advisory and does
-not change permissions. The `tools` field is not supported yet: a skill that
+contain only letters, digits, `-` or `_`. The description is 1–300 characters,
+and the body must not be empty. `triggers` and `mode` are optional. A list of
+up to 16 triggers (each at most 80 characters) can suggest a skill but never
+activate it. `mode` may be `auto`, `chat`, `plan`, `build` or `review`; it is
+advisory and does not change permissions. The `tools` field is not supported yet: a skill that
 declares it is skipped. Files are limited to 32 KiB and injected bodies to
-6,000 characters; malformed or unsafe files are skipped.
+6,000 characters; malformed or unsafe files are skipped with diagnostics.
+Symlinked skill folders and files are rejected.
 
 - `!skill list` — list skills and any skipped entries.
 - `!skill use <name>` — preview the first five body lines and activate one.

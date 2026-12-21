@@ -425,6 +425,7 @@ footer .brand-name { font-size: 12px; }
 .docs-note { color: var(--muted) !important; font-size: 13px !important; border-left: 2px solid var(--line-strong); padding-left: 14px; }
 .docs-pre { margin: 14px 0 0; border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 16px 18px; overflow-x: auto; }
 .docs-pre code { background: none; border: none; padding: 0; color: #e8e8e8; font-size: 12px; line-height: 1.8; white-space: pre; }
+#skills .docs-pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .sec-grid-docs { grid-template-columns: 1fr; }
 .download-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; }
 .download-card { min-width: 0; display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: linear-gradient(180deg, #17171a, var(--panel)); padding: 26px; }

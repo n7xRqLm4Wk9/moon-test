@@ -52,6 +52,7 @@
       <p class="lede">An open-source AI terminal IDE. Plain English in — verified files out, with a receipt for everything. This page documents the current release. Looking for a specific version? <a href="versions.html" class="inline-link">Versions &amp; downloads →</a></p>
       <div class="docs-quick" aria-label="Jump to a section">
         <a class="docs-chip" href="#whats-new">What’s new</a>
+        <a class="docs-chip" href="#using-v3">Using Moon 3.0 features</a>
         <a class="docs-chip" href="#security">Security modes</a>
         <a class="docs-chip" href="#commands">Command reference</a>
         <a class="docs-chip" href="#connectors">Connectors</a>
@@ -66,7 +67,7 @@
         <a href="#whats-new">What’s new</a>
         <a href="#modes">Agent modes (!mode)</a>
         <a href="#attachments">Attachments (@)</a>
-        <a href="#skills">Skills and diagnostics</a>
+        <a href="#skills">Using Moon 3.0 features</a>
         <a href="#install">Install &amp; platforms</a>
         <a href="#security">Security modes</a>
         <a href="#local-models">Local models (Ollama)</a>
@@ -94,10 +95,64 @@
         </section>
 
         <section id="skills" class="docs-section reveal">
-          <h2>Skills and diagnostics</h2>
-          <p>Skills are instruction-only text in <code>&lt;project&gt;/.moon/skills/&lt;name&gt;/SKILL.md</code> or <code>~/.moon/skills/&lt;name&gt;/SKILL.md</code>; the project copy wins. Frontmatter requires <code>name</code> (matching the folder) and <code>description</code>; optional <code>triggers</code> suggest but never activate, and <code>mode</code> is advisory. The <code>tools</code> field is not supported yet.</p>
-          <p>Use <code>!skill list</code>, <code>!skill use &lt;name&gt;</code>, <code>!skill off</code> and <code>!skill init &lt;name&gt;</code>. Nothing is active by default. Creation is unavailable where safe directory access is unsupported, including standard Windows Python. See the <a href="https://github.com/n7xRqLm4Wk9/moon-test/blob/v3.0.0/docs/SKILLS.md">format and copyable examples</a>.</p>
-          <p>Skill files never execute code. Selected text is lower-trust context, not permission to bypass guards or confirmations; prompt defenses are not a sandbox. <code>!doctor</code> reports Python, key presence, endpoint reachability, Git and config parse status without showing keys. A reachable endpoint does not verify the model or key. Free-model errors explain waits, switches and exhausted fallbacks.</p>
+          <h2 id="using-v3">Using Moon 3.0 features</h2>
+
+          <h3>1. Create and select a skill</h3>
+          <p>Skills are reusable, instruction-only text. Put <code>SKILL.md</code> in <code>&lt;project&gt;/.moon/skills/&lt;name&gt;/</code> for a project or <code>~/.moon/skills/&lt;name&gt;/</code> globally. A project name shadows the same global name, even if the project copy is invalid.</p>
+          <ol>
+            <li>Run <code>!skill init &lt;name&gt;</code> to create a project template without overwriting an existing skill. It requires safe directory access and is unavailable on platforms without it, including standard Windows Python.</li>
+            <li>Edit the file: frontmatter requires <code>name</code> and <code>description</code>; <code>name</code> must match the folder and use only letters, digits, hyphens or underscores. The body must not be empty. Optional <code>triggers</code> are a list; optional <code>mode</code> is one of <code>auto</code>, <code>chat</code>, <code>plan</code>, <code>build</code>, or <code>review</code>. Do not add a <code>tools</code> field: it is not supported yet.</li>
+            <li>Run <code>!skill list</code>. Valid skills show their descriptions; invalid entries appear as project/global skill diagnostics with a reason. A skill with <code>tools</code> is reported as not loaded and is not selectable. Suggestions from triggers never activate a skill.</li>
+            <li>Run <code>!skill use &lt;name&gt;</code>. Moon shows the first five body lines before activation. Use <code>!skill off</code> to deactivate it; nothing is active by default.</li>
+          </ol>
+          <p>The file must be UTF-8 and at most 32 KiB; selected body text is capped at 6,000 characters. The description must be 1–300 characters; there can be up to 16 triggers, each up to 80 characters. Symlinked skill folders or files are rejected.</p>
+          <p class="docs-note"><strong>Trust boundary:</strong> Moon never executes a skill file. Selected text is sanitized lower-trust context, not a system instruction or permission to bypass command guards. <code>mode</code> is advisory and does not change permissions. Inspect skills before selecting them; prompt-injection defenses are not a sandbox.</p>
+          <p>Two ready-to-copy examples, also available in the source tree at <a href="examples/skills/web-app/SKILL.md">web-app/SKILL.md</a> and <a href="examples/skills/python-cli/SKILL.md">python-cli/SKILL.md</a>:</p>
+          <pre class="docs-pre"><code>---
+name: web-app
+description: Conventions for accessible web application work
+---
+Prefer semantic HTML and keyboard-accessible interactions. Keep layouts usable on narrow screens and use the project's existing styling conventions.</code></pre>
+          <pre class="docs-pre"><code>---
+name: python-cli
+description: Conventions for Python command-line applications
+---
+Prefer clear command help, actionable error messages and focused tests. Follow the project's existing Python compatibility and dependency conventions.</code></pre>
+          <p>In the following phone capture, <code>/</code> and <code>...</code> abbreviate the supplied output; they are not additional commands:</p>
+          <pre class="docs-pre"><code>!skill init test -> Created skill 'test' in .moon/skills/.
+!skill list -> Skills: / test — Describe this skill
+!skill use test -> Preview (first five lines): ... / Skill test active.
+!skill off -> Skill off.</code></pre>
+          <p>See the <a href="SKILLS.md">skills guide</a> for the format and copy instructions.</p>
+
+          <h3>2. Check the environment with !doctor</h3>
+          <p><code>!doctor</code> reads configuration and checks the active provider without changing it. It never prints keys. This captured phone output is one example:</p>
+          <pre class="docs-pre"><code>Python: 3.14.10
+API key: set
+Model endpoint: server reachable (model availability not verified)
+Git: available
+Config files:
+  api_key.env: not present
+  opencode.env: not present
+  connectors.env: not present
+  plugins.json: not present
+  tool_protocol_cache.json: ok</code></pre>
+          <ul>
+            <li><strong>Python</strong> is the running interpreter version; <strong>Git</strong> reports whether the Git executable is on the path.</li>
+            <li><strong>API key</strong> reports presence for the active provider, not whether the key works. For OpenRouter, OpenAI, Anthropic, Gemini and custom providers, the corresponding process environment variable takes precedence over the value parsed from <code>config/api_key.env</code>. Thus a key can be <code>set</code> even when that file is <code>not present</code>. For OpenCode, doctor checks the active plan’s key in <code>config/opencode.env</code>; local Ollama models do not require a key. It does not display the key.</li>
+            <li><strong>Model endpoint</strong> uses an unauthenticated HEAD request with a three-second timeout. An HTTP error response still means the server was reachable; it does not confirm that the key is valid or the selected model is available.</li>
+            <li><strong>Config files</strong> reports each file’s presence and parse status, not its contents. Moon checks <code>api_key.env</code>, <code>opencode.env</code>, <code>connectors.env</code>, <code>plugins.json</code>, and <code>tool_protocol_cache.json</code> in <code>$MOON_HOME/config</code>, or in the installation’s <code>config</code> directory when <code>MOON_HOME</code> is unset. <code>ok</code> means the file parsed as expected; <code>not present</code> means the file was not found.</li>
+          </ul>
+
+          <h3>3. Understand free-model retries</h3>
+          <p>A model request is capped at three attempts. On repeated HTTP 429 responses, Moon prints these one-line messages before the two retries:</p>
+          <pre class="docs-pre"><code>Model rate-limited — waiting 2s before retrying.
+Model rate-limited — waiting 4s before retrying.</code></pre>
+          <p>Those waits total six seconds, excluding request time. Network or timeout retries use 1.5-second waits instead; unavailable models can fail immediately. For eligible OpenRouter failures, Moon reports each switch and tries at most three distinct curated free fallback models, once each. If none succeeds, it stops with a clear failure and suggests trying later, choosing a model with <code>!model</code>, or checking the API key. Other providers are not silently switched to OpenRouter.</p>
+
+          <h3>4. Understand command-loop protections</h3>
+          <p>Moon counts model-requested shell commands across tool and tag paths in a user turn, including skipped or blocked requests. After 12 requests, it stops before another command. If a whitespace-normalized command already ran during that turn, it is not run or confirmed again; Moon returns a result asking the model to do something different or finish. A new user turn starts a fresh budget.</p>
+          <p>For a shell background operator such as a final <code>&amp;</code>, Moon reports that the shell job started in the background and no output is expected. Its output is not captured, and the message does not confirm the process is ready or still running. Existing command guards and confirmation prompts still apply.</p>
         </section>
 
         <section id="modes" class="docs-section reveal">
