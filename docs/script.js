@@ -232,6 +232,7 @@
     const target = Number(el.dataset.count || 0);
     const suffix = el.dataset.suffix || '';
     if (reduceMotion) { el.textContent = String(target) + suffix; return; }
+    el.textContent = '0' + suffix;
     const start = performance.now();
     const tick = (now) => {
       const p = Math.min((now - start) / 1100, 1);
