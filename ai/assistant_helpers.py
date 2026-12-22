@@ -56,13 +56,23 @@ def plain(text: str) -> str:
     return ANSI_RE.sub("", text or "").strip()
 
 
+_WORK = re.compile(
+    r"\b(make|create|write|build|add|fix|edit|update|change|modify|delete|remove|"
+    r"run|install|implement|generate|refactor|patch|rename|tests?|testing|pytest|"
+    r"debug|analy[sz]e|review|audit|inspect|check|explain|code|files?|folder|"
+    r"project|script|app|game|bugs?|errors?|crash(?:ed|es)?|failing|broken)\b"
+    r"|\b(?:not|doesn'?t|isn'?t|won'?t)(?: it| this| that)? work|@|\w\.(?:py|js|ts|html|css|json|md|sh)\b",
+    re.I)
+
+
 def detect_intent(text: str) -> str:
     t = text.lower()
+    if not _WORK.search(t): return "chat"
     # Debug intent: triggered by "why", "broken", "not working", "error"
     if any(w in t for w in ("why","broken","not working","not work","doesn't work",
                              "doesnt work","error","failing","crash","crashed",
                              "wrong output","unexpected")): return "debug"
-    if any(w in t for w in ("test","pytest","failing","assertion","unittest","spec")): return "test"
+    if re.search(r"\b(tests?|testing|pytest|unittest|assertion|specs?)\b", t): return "test"
     if any(w in t for w in ("analyse","analyze","review","audit","inspect","look at",
                              "what's wrong","whats wrong","find bugs","find issues",
                              "any issues","any bugs","any errors","check for bugs",

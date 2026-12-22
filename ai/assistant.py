@@ -377,6 +377,9 @@ RULES:
 - Do not write explanations outside the Bug/Clean/write_file format"""
 
 INTENT_PROMPTS = {
+    "chat": "This is ordinary conversation. Reply naturally, like a chatbot. "
+            "No PLAN/ACTION format. Use action tags only if the user asks "
+            "for something that needs files or commands.",
     "generate": "Output complete files using write_file tags. No explanation.",
     "patch":    "Return ONLY a unified diff:\n--- a/file\n+++ b/file\n@@ ... @@\n- old\n+ new\nDo not rewrite full files.",
     "explain":  "Reply in 2-3 lines max. No code unless asked.",
@@ -1136,12 +1139,14 @@ class Assistant:
         if low in GREETINGS:
             return f"{WB}  Hey. What are we building?{RST}"
 
-        if self._active_skill is None:
+        if self._active_skill is None and detect_intent(user_input) != "chat":
             from ai.assistant_skills import skill_suggestions
             for name in skill_suggestions(self, user_input):
                 print(f"  Suggested skill: {name} — use !skill use {name} to activate.")
-        self._lazy_index()
         intent = detect_intent(user_input)
+        talk = intent == "chat" and not attachments and self._active_role == "build"
+        if not talk:
+            self._lazy_index()
 
         # Analyse → goes direct, reads files itself. Skipped when the
         # message carries @-attachments: the person pointed at specific
@@ -1156,14 +1161,14 @@ class Assistant:
                      if os.path.exists(os.path.join(self.workspace, f))]
         status("Thinking")
         agent_header(user_input[:60])
-        if self.config.context_mode == "lazy":
+        if talk or self.config.context_mode == "lazy":
             # On-demand: nothing pre-attached — the model pulls files with its
             # tools (read_file/grep/glob/list_dir) or asks for them.
             context = ""
         else:
             context = self.ctx.build_context(user_input, self.scope,
                                              model=get_active_model())
-        git_ctx = get_git_context(self.workspace, max_chars=400)
+        git_ctx = "" if talk else get_git_context(self.workspace, max_chars=400)
         if git_ctx:
             context = git_ctx + ("\n\n" + context if context else "")
 
@@ -1287,7 +1292,7 @@ class Assistant:
         # Action-enforcement machinery (truncation stitching, observe→continue,
         # ensure-an-action-tag) only makes sense when actions are expected.
         # CHAT/PLAN/REVIEW turns deliver prose — tags would be blocked anyway.
-        if not used_fusion and intent in ("generate", "patch") and self._active_role == "build":
+        if not used_fusion and (talk or intent in ("generate", "patch")) and self._active_role == "build":
             if self._is_truncated(raw):
                 self.thinking.start()
                 try:
@@ -1303,7 +1308,8 @@ class Assistant:
                 raw, observe_lines, convo = self._observe_and_continue(raw, msgs)
             finally:
                 self.thinking.stop()
-            raw = self._ensure_action(raw, convo)
+            if not talk:
+                raw = self._ensure_action(raw, convo)
             if raw is None:
                 return (f"{RED}  ✗ the model produced no file or command after one retry — "
                         f"nothing was saved. It must use write_file tags with real "
@@ -1324,7 +1330,7 @@ class Assistant:
         else:
             result, wrote = self._process(raw, receipt=intent in ("generate", "patch"))
             self._last_build_writes = [p for p, _lines in wrote]
-            if intent in ("generate","patch","test","debug"):
+            if talk or intent in ("generate","patch","test","debug"):
                 result = self._tool_loop(result)
 
         if self._active_role == "plan" and result:
