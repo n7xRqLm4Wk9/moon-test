@@ -57,34 +57,19 @@ def plain(text: str) -> str:
 
 
 def detect_intent(text: str) -> str:
-    t = (text or "").lower()
-
-    def matches(phrases):
-        return any(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", t)
-                   for phrase in phrases)
-
-    filename = bool(re.search(r"(?<![\w.])[\w./\\-]+\.[a-z][\w]{0,9}(?![\w.])", t))
-    work = filename or "@" in t or matches((
-        "make", "create", "build", "write", "implement", "develop", "code",
-        "file", "files", "folder", "project", "repo", "script", "app", "game",
-        "website", "program", "work", "working"))
-    if matches(("broken", "not working", "not work", "doesn't work", "doesnt work",
-                "error", "failing", "crash", "crashed", "wrong output", "unexpected")):
-        return "debug"
-    if matches(("why",)) and work:
-        return "debug"
-    if matches(("test", "pytest", "failing", "assertion", "unittest", "spec")):
-        return "test"
-    if matches(("analyse", "analyze", "review", "audit", "inspect", "look at",
-                "what's wrong", "whats wrong", "find bugs", "find issues",
-                "any issues", "any bugs", "any errors", "check for bugs",
-                "check the", "search for bugs", "scan for")):
-        return "analyse"
-    if matches(("fix", "bug", "edit", "update", "modify", "refactor", "patch", "change")):
-        return "patch"
-    if work and matches(("explain", "what is", "how does", "describe", "tell me", "what does")):
-        return "explain"
-    return "generate" if work else "chat"
+    t = text.lower()
+    # Debug intent: triggered by "why", "broken", "not working", "error"
+    if any(w in t for w in ("why","broken","not working","not work","doesn't work",
+                             "doesnt work","error","failing","crash","crashed",
+                             "wrong output","unexpected")): return "debug"
+    if any(w in t for w in ("test","pytest","failing","assertion","unittest","spec")): return "test"
+    if any(w in t for w in ("analyse","analyze","review","audit","inspect","look at",
+                             "what's wrong","whats wrong","find bugs","find issues",
+                             "any issues","any bugs","any errors","check for bugs",
+                             "check the","search for bugs","scan for")): return "analyse"
+    if any(w in t for w in ("fix","bug","edit","update","modify","refactor","patch","change")): return "patch"
+    if any(w in t for w in ("explain","what is","how does","describe","tell me","what does")): return "explain"
+    return "generate"
 
 
 def extract_path(text: str) -> str | None:

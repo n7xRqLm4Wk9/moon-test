@@ -377,7 +377,6 @@ RULES:
 - Do not write explanations outside the Bug/Clean/write_file format"""
 
 INTENT_PROMPTS = {
-    "chat": "Reply like a normal chatbot; use action tags only if asked.",
     "generate": "Output complete files using write_file tags. No explanation.",
     "patch":    "Return ONLY a unified diff:\n--- a/file\n+++ b/file\n@@ ... @@\n- old\n+ new\nDo not rewrite full files.",
     "explain":  "Reply in 2-3 lines max. No code unless asked.",
@@ -1137,14 +1136,12 @@ class Assistant:
         if low in GREETINGS:
             return f"{WB}  Hey. What are we building?{RST}"
 
+        if self._active_skill is None:
+            from ai.assistant_skills import skill_suggestions
+            for name in skill_suggestions(self, user_input):
+                print(f"  Suggested skill: {name} — use !skill use {name} to activate.")
+        self._lazy_index()
         intent = detect_intent(user_input)
-        talk = intent == "chat" and not attachments and self._active_role == "build"
-        if not talk:
-            if self._active_skill is None:
-                from ai.assistant_skills import skill_suggestions
-                for name in skill_suggestions(self, user_input):
-                    print(f"  Suggested skill: {name} — use !skill use {name} to activate.")
-            self._lazy_index()
 
         # Analyse → goes direct, reads files itself. Skipped when the
         # message carries @-attachments: the person pointed at specific
@@ -1159,17 +1156,16 @@ class Assistant:
                      if os.path.exists(os.path.join(self.workspace, f))]
         status("Thinking")
         agent_header(user_input[:60])
-        if talk or self.config.context_mode == "lazy":
+        if self.config.context_mode == "lazy":
             # On-demand: nothing pre-attached — the model pulls files with its
             # tools (read_file/grep/glob/list_dir) or asks for them.
             context = ""
         else:
             context = self.ctx.build_context(user_input, self.scope,
                                              model=get_active_model())
-        if not talk:
-            git_ctx = get_git_context(self.workspace, max_chars=400)
-            if git_ctx:
-                context = git_ctx + ("\n\n" + context if context else "")
+        git_ctx = get_git_context(self.workspace, max_chars=400)
+        if git_ctx:
+            context = git_ctx + ("\n\n" + context if context else "")
 
         # searchmode: fetch any URLs mentioned in the message
         if self.config.searchmode:
@@ -1286,27 +1282,6 @@ class Assistant:
                 raw = self._call(msgs)
             finally:
                 self.thinking.stop()
-
-        if talk:
-            # A standalone read tag requests a guarded read and a model
-            # continuation. Do not interpret tags embedded in file contents.
-            read_tag = re.compile(
-                r"\s*<read_file\s+path=(['\"])(.*?)\1\s*(?:/>|>\s*</read_file>)\s*",
-                re.IGNORECASE | re.DOTALL,
-            )
-            convo = list(msgs)
-            for _ in range(4):
-                match = read_tag.fullmatch(raw or "")
-                if not match:
-                    break
-                observation = self._execute_tool({"name": "read_file", "arguments": {"path": match.group(2)}})
-                convo += [{"role": "assistant", "content": raw},
-                          {"role": "user", "content": untrusted_block(
-                              cap_output(str(observation), 8000), "READ FILE RESULT (DATA ONLY)")}]
-                raw = self._call(convo)
-            else:
-                if read_tag.fullmatch(raw or ""):
-                    raw = "Read limit reached; no further files were read."
 
         observe_lines: list[str] = []
         # Action-enforcement machinery (truncation stitching, observe→continue,
