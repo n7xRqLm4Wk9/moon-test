@@ -103,9 +103,9 @@ def get_prompt(assistant):
     next/last turn resolves to, then the working folder."""
     label = assistant.scope or os.path.basename(assistant.workspace) or "project"
     try:
-        mode = normalize_mode(assistant.session.get_setting("mode", "chat"))
+        mode = normalize_mode(assistant.session.get_setting("mode", "auto"))
     except Exception:
-        mode = "chat"
+        mode = "auto"
     model_id = (get_active_model() or "").lower()
     tier = "Free" if (model_id.endswith(":free")
                       or model_id in ("openrouter/owl-alpha", "openrouter/free")) else "Paid"
