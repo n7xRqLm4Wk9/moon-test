@@ -83,8 +83,8 @@ ENDPOINTS = {
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
     "openai":     "https://api.openai.com/v1/chat/completions",
     "anthropic":  "https://api.anthropic.com/v1/messages",
-    "gemini":     "https://generativelanguage.googleapis.com/v1beta/chat/completions",
-    "custom":     os.environ.get("API_CUSTOM", ""),
+    "gemini":     "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    "custom":     "",  # API_CUSTOM is resolved per call
     "ollama":     os.environ.get("MOON_OLLAMA_URL", ""),   # resolved per-call in call_openrouter
 }
 
@@ -487,6 +487,10 @@ def call_openrouter(messages: list, model: str,
         # resolved at call time so MOON_OLLAMA_URL is honored per session
         from ai.local_models import local_chat_url
         url = local_chat_url()
+    elif provider == "gemini":
+        url = os.environ.get("MOON_GEMINI_URL") or ENDPOINTS["gemini"]
+    elif provider == "custom":
+        url = os.environ.get("API_CUSTOM", "")
     elif provider == "opencode":
         # resolved at call time so !opencode use / reconnects are honored
         url = opencode_client.active_root() + "/openai/v1/chat/completions"
