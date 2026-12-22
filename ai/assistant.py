@@ -454,7 +454,7 @@ class Assistant:
         self.fusion.workspace = self.workspace
         self.browser  = ModelBrowser(self.session)
         self.opencode_session = new_session_id()
-        self.mode = normalize_mode(self.session.get_setting("mode", "auto"))
+        self.mode = normalize_mode(self.session.get_setting("mode", "chat"))
         # Resolved per turn (see _resolve_turn_role); seeded from the
         # persisted mode so a tool call outside a turn context still
         # honors an explicit read-only pin. Auto ⇒ build between turns.
@@ -800,7 +800,7 @@ class Assistant:
     def _resolve_turn_role(self, user_input: str, attachments: str = "") -> str:
         """Which role answers this turn. Explicit /mode wins; otherwise:
         casual chatter in auto → chat agent, everything else → build."""
-        mode = normalize_mode(self.session.get_setting("mode", "auto"))
+        mode = normalize_mode(self.session.get_setting("mode", "chat"))
         self.mode = mode
         if mode != "auto":
             return mode
@@ -1143,14 +1143,6 @@ class Assistant:
         self._lazy_index()
         intent = detect_intent(user_input)
 
-        # Analyse → goes direct, reads files itself. Skipped when the
-        # message carries @-attachments: the person pointed at specific
-        # files, so the model must read THOSE (with the attachment in the
-        # system prompt), not a blind folder scan.
-        if intent == "analyse" and not attachments and self._active_role == "build":
-            path = extract_path(user_input)
-            return self._analyse_cmd(path)
-
         # ── Regular AI call ──────────────────────────────────────────────────────
         mentioned = [f for f in re.findall(r'[\w./\\-]+\.\w{1,10}', user_input)
                      if os.path.exists(os.path.join(self.workspace, f))]
@@ -1177,13 +1169,6 @@ class Assistant:
                 context = url_ctx + ("\n\n" + context if context else "")
 
         extra = ""
-        if intent == "test":
-            tool_line("", "Running tests", "", running=True)
-            result = run_tests(self.workspace)
-            extra  = f"TEST OUTPUT:\n{result['output']}"
-            if tests_ran_and_passed(result):
-                return f"{GRN}  ✓ all tests passed{RST}"
-
         review_evidence = None
         if self._active_role == "review":
             # REVIEW must rest on fixed internal tools, not model vibes.
@@ -3222,7 +3207,7 @@ class Assistant:
                         else (f"{OR}on{RST}" if self.config.autorun else f"{GRN}off{RST}"))
         search_str = f"{GRN}on{RST}" if self.config.searchmode else f"{DIM}off{RST}"
         websearch_str = f"{YL}on ($){RST}" if self.config.websearch else f"{DIM}off{RST}"
-        mode = normalize_mode(self.session.get_setting("mode", "auto"))
+        mode = normalize_mode(self.session.get_setting("mode", "chat"))
         fusion_str = f"{OR}on{RST}" if self.fusion.enabled else f"{DIM}off{RST}"
         agentic_str = f"{OR}on{RST}" if self.config.agentic else f"{DIM}off{RST}"
         return (f"{DIM}  model    :{RST} {WB}{get_active_label()}{RST}"
@@ -3293,7 +3278,7 @@ class Assistant:
                  f"  !mode temperature <role> <0-2|off>\n"
                  f"  !mode reasoning <role> <low|medium|high|off>{RST}")
         if not args:
-            mode = normalize_mode(self.session.get_setting("mode", "auto"))
+            mode = normalize_mode(self.session.get_setting("mode", "chat"))
             fusion_str = "on" if self.fusion.enabled else "off"
             lines = [f"{OR}  Moon agent roles{RST}  {DIM}(/mode works too){RST}",
                      f"  {WB}active :{RST} {mode}{DIM}{'  (fusion ' + fusion_str + ')' if self.fusion.enabled else ''}{RST}"]
