@@ -85,6 +85,7 @@ from ai.assistant_helpers import (estimate_tokens, compact_for_history, plain, d
 
 
 
+from core.reply_parser import TAG_RE
 RUN_CMD_RE = re.compile(r'<run_cmd>\n?(.*?)</run_cmd>', re.DOTALL)
 DIFF_BLOCK_RE = re.compile(r'```diff\b', re.IGNORECASE)
 DELETE_TAG_RE = re.compile(r'<delete_file\b', re.IGNORECASE)
@@ -375,6 +376,39 @@ RULES:
 - Be precise about line numbers
 - Do not add markdown formatting like ** or __
 - Do not write explanations outside the Bug/Clean/write_file format"""
+
+def _leaked_json_to_tags(reply):
+    """A tool call sent as plain text becomes the matching tag, so the usual
+    guards apply. Only when the call is the whole reply, never a quoted example."""
+    text = (reply or "").strip()
+    fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
+    if fenced:
+        text = fenced.group(1)
+    if not re.match(r'\{\s*"tool', text):
+        return reply
+    try:
+        obj = json.loads(text, strict=False)
+        calls = obj.get("tool_calls") or [obj]
+        tags = []
+        for call in calls:
+            name, args = call["tool"], call["args"]
+            if re.search(r"<\s*/?\s*(run_cmd|write_file|delete_file)", "".join(map(str, args.values())), re.I):
+                return "Nothing was done: that tool call had action tags inside it."
+            if name == "write_file" and '"' not in args["path"]:
+                tags.append(f'<write_file path="{args["path"]}">\n{args["content"]}\n</write_file>')
+            elif name == "run_cmd":
+                tags.append(f'<run_cmd>\n{args["cmd"]}\n</run_cmd>')
+            else:
+                return reply
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "The model sent a broken tool call, so nothing was done. Try again or switch with !model."
+    return "\n".join(tags)
+
+
+def _outside_writes(reply):
+    """The reply without write_file blocks, so file content is never acted on."""
+    return TAG_RE.sub("", reply or "")
+
 
 INTENT_PROMPTS = {
     "chat": "This is ordinary conversation. Reply naturally, like a chatbot. "
@@ -1881,7 +1915,7 @@ class Assistant:
 
     def _reply_actions(self, reply: str) -> tuple[list[str], list, bool]:
         """(commands, named writes, has a non-command action) for one reply."""
-        commands = [m.group(1).strip() for m in RUN_CMD_RE.finditer(reply or "")]
+        commands = [m.group(1).strip() for m in RUN_CMD_RE.finditer(_outside_writes(reply))]
         writes, _, _ = parse_writes(reply, self._existing_content)
         other = bool(writes or DIFF_BLOCK_RE.search(reply or "")
                      or DELETE_TAG_RE.search(reply or ""))
@@ -2022,13 +2056,13 @@ class Assistant:
             native = self._native_tool_loop(msgs, max_tokens, model)
             if native is not None:
                 self._last_reply_meta = reply_meta()
-                return native
+                return _leaked_json_to_tags(native)
             protocol = "json"   # native rejected — try JSON this same turn
         if protocol == "json":
             json_reply = self._json_tool_loop(msgs, max_tokens, model)
             if json_reply is not None:
                 self._last_reply_meta = reply_meta()
-                return json_reply
+                return _leaked_json_to_tags(json_reply)
 
         tools = None
         if (self.config.websearch and "tools" in get_active_tags()
@@ -2060,7 +2094,7 @@ class Assistant:
         self._last_reply_meta = reply_meta()
         if note:
             self._log_change("model", f"automatic fallback — {note}")
-        return content
+        return _leaked_json_to_tags(content)
 
     # ── History digest (rolling summary; model pass only past threshold) ─────
     def _summarize_digest(self, focus: str = "") -> bool:
@@ -2689,8 +2723,17 @@ class Assistant:
                 return shown, []
         out, remaining, files_written = [], response, []
 
+        # Text inside a written file is data: never scan it for actions.
+        outside, kept = _outside_writes(response), []
+
+        def _hold(m):
+            kept.append(m.group(0))
+            return f"\0W{len(kept) - 1}\0"
+
+        remaining = TAG_RE.sub(_hold, response)
+
         # unified diffs
-        for m in re.compile(r'```diff\n(.*?)```', re.DOTALL).finditer(remaining):
+        for m in re.compile(r'```diff\n(.*?)```', re.DOTALL).finditer(outside):
             diff = m.group(1)
             fm = re.search(r'---\s+a/([^\n]+)', diff)
             if fm:
@@ -2707,6 +2750,7 @@ class Assistant:
                 if not result.startswith("[error]"):
                     self._log_change("patch", f"patched {fname}", resolved)
         remaining = re.sub(r'```diff\n.*?```', '', remaining, flags=re.DOTALL)
+        remaining = re.sub("\0W(\\d+)\0", lambda m: kept[int(m.group(1))], remaining)
 
         # write_file — tolerant named writes only. No anonymous output_N saver.
         writes, remaining, unclosed = parse_writes(remaining, self._existing_content)
@@ -2735,13 +2779,13 @@ class Assistant:
         if files_written:
             self._note_checkpoint(files=[p for p, _ in files_written])
         # run_cmd — same guard/confirmation as the observe loop
-        for m in RUN_CMD_RE.finditer(response):
+        for m in RUN_CMD_RE.finditer(outside):
             _status, result = self._run_cmd_tag(m.group(1))
             out.append(result)
         remaining = RUN_CMD_RE.sub("", remaining)
 
         # delete_file — path validation
-        for m in re.compile(r'<delete_file\s+path=["\']([^"\']+)["\']/?>', re.DOTALL).finditer(response):
+        for m in re.compile(r'<delete_file\s+path=["\']([^"\']+)["\']/?>', re.DOTALL).finditer(outside):
             path = m.group(1).strip()
             full = path if os.path.isabs(path) else os.path.join(self.root, path)
             safe, resolved = validate_path(full, self.root, self.config)
