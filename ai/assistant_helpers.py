@@ -61,7 +61,7 @@ _WORK = re.compile(
     r"run|install|implement|generate|refactor|patch|rename|tests?|testing|pytest|"
     r"debug|analy[sz]e|review|audit|inspect|check|explain|code|files?|folder|"
     r"project|script|app|game|bugs?|errors?|crash(?:ed|es)?|failing|broken)\b"
-    r"|\b(?:not|doesn'?t|isn'?t|won'?t)(?: it| this| that)? work|@|\w\.(?:py|js|ts|html|css|json|md|sh)\b",
+    r"|\b(?:not|doesn'?t|didn'?t|isn'?t|won'?t)(?: it| this| that)? work|@|\w\.(?:py|js|ts|html|css|json|md|sh)\b",
     re.I)
 
 

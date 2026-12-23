@@ -2,7 +2,7 @@ from __future__ import annotations
 import difflib
 import math
 import fnmatch
-import re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
+import shlex, re, os, subprocess, threading, sys, time, shutil, json, py_compile, hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -405,9 +405,66 @@ def _leaked_json_to_tags(reply):
     return "\n".join(tags)
 
 
+_TOOL_ARG = {"run_cmd": "cmd", "read_file": "path", "list_dir": "path", "glob": "pattern"}
+_TOOLS = "|".join(_TOOL_ARG)
+# GLM style: <tool_call>NAME<arg_key>K</arg_key><arg_value>V</arg_value></tool_call>
+# XML style: <NAME><K>V</K></NAME>
+_XML_CALL_RE = re.compile(
+    rf"(?:<tool_call>\s*(?P<a>{_TOOLS})\s*<arg_key>\s*(?P<ak>\w+)\s*</arg_key>\s*"
+    rf"<arg_value>(?P<av>(?:(?!</arg_value>).)*)</arg_value>\s*</tool_call>"
+    rf"|<(?P<b>{_TOOLS})>\s*<(?P<bk>cmd|path|pattern)>(?P<bv>(?:(?!</(?P=bk)>).)*)"
+    rf"</(?P=bk)>\s*</(?P=b)>)\s*\Z", re.DOTALL)
+
+
+def _xml_calls_to_tags(reply):
+    """Calls at the very END of a reply become run_cmd tags, so the usual
+    confirmation and guards apply. Quoted or mid-reply examples stay text."""
+    text, commands = reply or "", []
+    while True:
+        m = _XML_CALL_RE.search(text)
+        if not m:
+            break
+        name = m["a"] or m["b"]
+        key, value = m["ak"] or m["bk"], (m["av"] or m["bv"] or "").strip()
+        before = text[:m.start()]
+        # A value carrying actions of its own: drop the whole reply, because
+        # leaving it as text would still let those tags be acted on.
+        if re.search(r"<\s*/?\s*(run_cmd|write_file|delete_file)|```", value, re.I):
+            return "Nothing was done: that tool call had action tags inside it."
+        if (key != _TOOL_ARG[name] or not value
+                or before.count("```") % 2
+                or before.count("<write_file") > before.count("</write_file")):
+            break
+        if name == "read_file":
+            value = "cat -- " + shlex.quote(value)
+        elif name == "list_dir":
+            value = "ls -la -- " + shlex.quote(value)
+        elif name == "glob":
+            value = "find . -name " + shlex.quote(value)
+        commands.insert(0, f"<run_cmd>\n{value}\n</run_cmd>")
+        text = before.rstrip()
+    return "\n".join([text, *commands]).strip() if commands else reply
+
+
+_TOOL_MARKUP_RE = re.compile(r"<\s*/?\s*(?:tool_call|arg_key|arg_value)\b", re.I)
+
+
+def _cut_tool_markup(reply):
+    """Drop everything from leftover tool markup onwards, so nothing in an
+    unknown or broken call is written, run or deleted. The same markup inside a
+    written file's content is data and is kept."""
+    text = reply or ""
+    writes = [m.span() for m in TAG_RE.finditer(text)]
+    for m in _TOOL_MARKUP_RE.finditer(text):
+        if not any(a <= m.start() < b for a, b in writes):
+            note = "Skipped a tool call Moon could not read."
+            return f"{text[:m.start()].rstrip()}\\n{note}".lstrip()
+    return text
+
+
 def _outside_writes(reply):
     """The reply without write_file blocks, so file content is never acted on."""
-    return TAG_RE.sub("", reply or "")
+    return TAG_RE.sub("", _cut_tool_markup(reply))
 
 
 INTENT_PROMPTS = {
@@ -1326,7 +1383,7 @@ class Assistant:
         # Action-enforcement machinery (truncation stitching, observe→continue,
         # ensure-an-action-tag) only makes sense when actions are expected.
         # CHAT/PLAN/REVIEW turns deliver prose — tags would be blocked anyway.
-        if not used_fusion and (talk or intent in ("generate", "patch")) and self._active_role == "build":
+        if not used_fusion and (talk or intent in ("generate", "patch", "debug")) and self._active_role == "build":
             if self._is_truncated(raw):
                 self.thinking.start()
                 try:
@@ -1342,7 +1399,7 @@ class Assistant:
                 raw, observe_lines, convo = self._observe_and_continue(raw, msgs)
             finally:
                 self.thinking.stop()
-            if not talk:
+            if not talk and intent != "debug":
                 raw = self._ensure_action(raw, convo)
             if raw is None:
                 return (f"{RED}  ✗ the model produced no file or command after one retry — "
@@ -2056,13 +2113,13 @@ class Assistant:
             native = self._native_tool_loop(msgs, max_tokens, model)
             if native is not None:
                 self._last_reply_meta = reply_meta()
-                return _leaked_json_to_tags(native)
+                return _xml_calls_to_tags(_leaked_json_to_tags(native))
             protocol = "json"   # native rejected — try JSON this same turn
         if protocol == "json":
             json_reply = self._json_tool_loop(msgs, max_tokens, model)
             if json_reply is not None:
                 self._last_reply_meta = reply_meta()
-                return _leaked_json_to_tags(json_reply)
+                return _xml_calls_to_tags(_leaked_json_to_tags(json_reply))
 
         tools = None
         if (self.config.websearch and "tools" in get_active_tags()
@@ -2094,7 +2151,7 @@ class Assistant:
         self._last_reply_meta = reply_meta()
         if note:
             self._log_change("model", f"automatic fallback — {note}")
-        return _leaked_json_to_tags(content)
+        return _xml_calls_to_tags(_leaked_json_to_tags(content))
 
     # ── History digest (rolling summary; model pass only past threshold) ─────
     def _summarize_digest(self, focus: str = "") -> bool:
@@ -2635,7 +2692,8 @@ class Assistant:
         for iteration in range(1, MAX_ITERATIONS + 1):
             # Step 1: Process the response
             if iteration == 1:
-                tool_line("", f"[{iteration}/{MAX_ITERATIONS}] Writing files...", "", running=False)
+                label = "Writing files..." if TAG_RE.search(raw or "") else "Working..."
+                tool_line("", f"[{iteration}/{MAX_ITERATIONS}] {label}", "", running=False)
             else:
                 tool_line("", f"[{iteration}/{MAX_ITERATIONS}] Fixing errors...", "", running=False)
 
@@ -2723,6 +2781,7 @@ class Assistant:
                 return shown, []
         out, remaining, files_written = [], response, []
 
+        response = _cut_tool_markup(response)
         # Text inside a written file is data: never scan it for actions.
         outside, kept = _outside_writes(response), []
 
